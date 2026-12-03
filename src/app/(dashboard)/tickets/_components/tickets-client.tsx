@@ -92,7 +92,9 @@ import {
     Ticket as TicketIcon,
     RotateCcw,
     Filter,
+    Mic,
 } from "lucide-react";
+import { VoiceTicketDialog } from "./voice-ticket-dialog";
 import {
     createTicket,
     updateTicket,
@@ -287,6 +289,7 @@ export function TicketsClient() {
 
     // Modal states
     const [isCreateOpen, setIsCreateOpen] = useState(false);
+    const [isVoiceOpen, setIsVoiceOpen] = useState(false);
     const [isViewOpen, setIsViewOpen] = useState(false);
     const [isCompleteOpen, setIsCompleteOpen] = useState(false);
     const [isAssignOpen, setIsAssignOpen] = useState(false);
@@ -695,6 +698,13 @@ export function TicketsClient() {
                     </p>
                 </div>
                 <div className="flex items-center gap-2.5 shrink-0">
+                    <Button
+                        variant="outline"
+                        onClick={() => setIsVoiceOpen(true)}
+                        className="gap-2 shadow-sm font-medium border-primary/40 text-primary hover:bg-primary/10"
+                    >
+                        <Mic className="h-4 w-4" /> Tiket Suara AI
+                    </Button>
                     <Button onClick={() => setIsCreateOpen(true)} className="gap-2 shadow-sm font-medium bg-primary text-primary-foreground hover:bg-primary/90">
                         <Plus className="h-4 w-4" /> Buat Tiket Baru
                     </Button>
@@ -1994,6 +2004,16 @@ export function TicketsClient() {
                     </AlertDialogFooter>
                 </AlertDialogContent>
             </AlertDialog>
+
+            {/* Voice-to-Ticket AI Dialog */}
+            <VoiceTicketDialog
+                open={isVoiceOpen}
+                onOpenChange={setIsVoiceOpen}
+                onTicketCreated={() => {
+                    queryClient.invalidateQueries({ queryKey: ["tickets"] });
+                    queryClient.invalidateQueries({ queryKey: ["sidebar-pending-counts"] });
+                }}
+            />
         </div>
     );
 }
