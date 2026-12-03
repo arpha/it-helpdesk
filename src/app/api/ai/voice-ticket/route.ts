@@ -15,7 +15,6 @@ interface ProfileRow {
     id: string;
     full_name: string | null;
     username: string | null;
-    location_id: string | null;
 }
 
 interface LocationRow {
@@ -39,9 +38,86 @@ interface AIExtractionResult {
     category: TicketCategory;
     priority: TicketPriority;
     requester_id: string | null;
+    requester_name?: string | null;
     location_id: string | null;
     asset_id: string | null;
     reasoning?: string;
+}
+
+function levenshtein(a: string, b: string): number {
+    const m = a.length;
+    const n = b.length;
+    if (m === 0) return n;
+    if (n === 0) return m;
+    const dp: number[] = Array.from({ length: n + 1 }, (_, j) => j);
+    for (let i = 1; i <= m; i++) {
+        let prev = dp[0];
+        dp[0] = i;
+        for (let j = 1; j <= n; j++) {
+            const temp = dp[j];
+            const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+            dp[j] = Math.min(dp[j] + 1, dp[j - 1] + 1, prev + cost);
+            prev = temp;
+        }
+    }
+    return dp[n];
+}
+
+function stripHonorifics(name: string): string {
+    return normalizeText(name)
+        .replace(/\b(ibu|bu|bapak|pak|mas|mbak|kak|dr|dokter|ns|ners|suster)\b/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+}
+
+function findBestProfileMatch(
+    hint: string | null | undefined,
+    transcript: string,
+    profiles: ProfileRow[]
+): ProfileRow | null {
+    const cleanHint = stripHonorifics(hint || "");
+    const searchTokens = cleanHint
+        ? cleanHint.split(" ").filter((t) => t.length >= 2)
+        : tokenize(transcript);
+
+    if (searchTokens.length === 0) return null;
+
+    const scored = profiles
+        .map((p) => {
+            const fullName = normalizeText(p.full_name);
+            const username = normalizeText(p.username);
+            const nameWords = fullName.split(" ").filter(Boolean);
+
+            let score = 0;
+
+            if (cleanHint && fullName === cleanHint) score += 100;
+            if (cleanHint && fullName.includes(cleanHint) && cleanHint.length >= 4) score += 50;
+
+            for (const tk of searchTokens) {
+                if (nameWords.includes(tk)) {
+                    score += 12;
+                } else if (fullName.includes(tk) || username.includes(tk)) {
+                    score += tk.length >= 4 ? 7 : 3;
+                } else if (tk.length >= 4) {
+                    const hasFuzzy = nameWords.some(
+                        (w) => Math.abs(w.length - tk.length) <= 1 && levenshtein(w, tk) <= 1
+                    );
+                    if (hasFuzzy) score += 5;
+                }
+            }
+
+            return { profile: p, score };
+        })
+        .filter((x) => x.score >= 5)
+        .sort((a, b) => b.score - a.score);
+
+    if (scored.length === 0) return null;
+    if (scored.length === 1) return scored[0].profile;
+    // Pilih jika pemenang teratas jauh lebih tinggi atau cocok berdasarkan hint eksplisit
+    if (scored[0].score > scored[1].score || cleanHint) {
+        return scored[0].profile;
+    }
+    return null;
 }
 
 function normalizeText(value: string | null | undefined): string {
@@ -173,22 +249,30 @@ function selectCandidateContext(
         .sort((a, b) => b.score - a.score)
         .slice(0, 30);
 
-    // 3. Score profiles against transcript
+    // 3. Score profiles against transcript (support fuzzy match for minor Whisper typos)
     const scoredProfiles = profiles
         .map((p) => {
             const fullName = normalizeText(p.full_name);
             const username = normalizeText(p.username);
+            const nameWords = fullName.split(" ").filter(Boolean);
             let score = 0;
             for (const tk of tokens) {
-                if (fullName.includes(tk) || username.includes(tk)) {
-                    score += tk.length >= 4 ? 3 : 2;
+                if (nameWords.includes(tk)) {
+                    score += 10;
+                } else if (fullName.includes(tk) || username.includes(tk)) {
+                    score += tk.length >= 4 ? 5 : 2;
+                } else if (tk.length >= 4) {
+                    const fuzzy = nameWords.some(
+                        (w) => Math.abs(w.length - tk.length) <= 1 && levenshtein(w, tk) <= 1
+                    );
+                    if (fuzzy) score += 3;
                 }
             }
             return { profile: p, score };
         })
         .filter((x) => x.score > 0)
         .sort((a, b) => b.score - a.score)
-        .slice(0, 20);
+        .slice(0, 30);
 
     // 4. Score locations against transcript
     const scoredLocations = locations
@@ -300,7 +384,9 @@ ATURAN PENCOCOKAN DATABASE (JANGAN MENGARANG UUID!):
 - Untuk "asset_id":
   * Isi HANYA jika ada kecocokan jelas (kode aset cocok, atau kombinasi perangkat + lokasi/pemegang menunjuk tepat 1 aset).
   * Jika di satu lokasi ada beberapa aset sejenis yang ambigu atau perangkat tidak ada di daftar, set "asset_id": null (namun tetap isi "location_id" jika lokasi cocok).
-- Untuk "requester_id": isi HANYA jika nama pelapor disebutkan jelas dan cocok dengan daftar pegawai; jika tidak disebutkan, set null.
+- Untuk "requester_id" dan "requester_name":
+  * Jika di ucapan disebut nama pelapor / pemohon (mis. "pelapor Bu Vina", "dari Pak Budi", "atas nama Selly"), isi "requester_name" dengan nama yang disebut dan pilih "requester_id" yang paling cocok dari KANDIDAT PEGAWAI.
+  * Jika tidak ada nama pelapor yang disebut, set keduanya null.
 
 KANDIDAT LOKASI:
 ${locationsListText}
@@ -318,9 +404,10 @@ FORMAT OUTPUT WAJIB JSON VALID SAJA (tanpa markdown):
   "category": "hardware | software | data | network",
   "priority": "low | medium | high | urgent",
   "requester_id": "uuid atau null",
+  "requester_name": "nama pelapor yang disebut di suara atau null",
   "location_id": "uuid atau null",
   "asset_id": "uuid atau null",
-  "reasoning": "Alasan singkat pemilihan kategori, prioritas, dan aset"
+  "reasoning": "Alasan singkat pemilihan kategori, prioritas, pelapor, dan aset"
 }`;
 
     const groqKey = process.env.GROQ_API_KEY || process.env.NEXT_PUBLIC_GROQ_API_KEY;
@@ -425,10 +512,19 @@ FORMAT OUTPUT WAJIB JSON VALID SAJA (tanpa markdown):
     const cleanTitle = (parsed.title || "").trim() || (transcript.length > 75 ? transcript.slice(0, 72) + "..." : transcript);
     const cleanDescription = (parsed.description || "").trim() || transcript;
 
-    const finalRequesterId =
+    let finalRequesterId =
         parsed.requester_id && validProfileIds.has(parsed.requester_id)
             ? parsed.requester_id
             : null;
+
+    // Fallback pencocokan deterministik / fuzzy jika AI menyebut nama pelapor tapi requester_id kosong
+    if (!finalRequesterId && parsed.requester_name) {
+        const matchedProfile = findBestProfileMatch(parsed.requester_name, transcript, profiles);
+        if (matchedProfile) {
+            finalRequesterId = matchedProfile.id;
+        }
+    }
+
     const finalLocationId =
         parsed.location_id && validLocationIds.has(parsed.location_id)
             ? parsed.location_id
@@ -441,12 +537,18 @@ FORMAT OUTPUT WAJIB JSON VALID SAJA (tanpa markdown):
         finalAssetId = exactCodeMatch.id;
     }
 
+    const spokenRequesterNote =
+        !finalRequesterId && parsed.requester_name
+            ? `\nPelapor disebut: ${parsed.requester_name}`
+            : "";
+
     return {
         title: cleanTitle.slice(0, 120),
-        description: `${cleanDescription}\n\n[Dibuat otomatis via Voice AI — Transkrip: "${transcript}"]`,
+        description: `${cleanDescription}${spokenRequesterNote}\n\n[Dibuat otomatis via Voice AI — Transkrip: "${transcript}"]`,
         category: sanitizeCategory(parsed.category, transcript),
         priority: sanitizePriority(parsed.priority, transcript),
         requester_id: finalRequesterId,
+        requester_name: parsed.requester_name || null,
         location_id: finalLocationId,
         asset_id: finalAssetId,
         reasoning: parsed.reasoning,
@@ -512,7 +614,7 @@ export async function POST(request: NextRequest) {
         const [profilesRes, locationsRes, assetsRes] = await Promise.all([
             adminSupabase
                 .from("profiles")
-                .select("id, full_name, username, location_id")
+                .select("id, full_name, username")
                 .neq("is_active", false),
             adminSupabase.from("locations").select("id, name"),
             adminSupabase
@@ -520,6 +622,10 @@ export async function POST(request: NextRequest) {
                 .select("id, asset_code, name, serial_number, location_id, assigned_to, status")
                 .not("status", "in", '("damage","disposed")'),
         ]);
+
+        if (profilesRes.error) console.error("Voice ticket profiles query error:", profilesRes.error);
+        if (locationsRes.error) console.error("Voice ticket locations query error:", locationsRes.error);
+        if (assetsRes.error) console.error("Voice ticket assets query error:", assetsRes.error);
 
         const profiles = (profilesRes.data || []) as ProfileRow[];
         const locations = (locationsRes.data || []) as LocationRow[];
@@ -570,11 +676,11 @@ export async function POST(request: NextRequest) {
                 category,
                 priority,
                 status,
-                assignee:assigned_to(full_name),
-                requester:requester_id(full_name),
-                creator:created_by(full_name),
-                location:location_id(name),
-                asset:asset_id(name, asset_code)
+                assignee:profiles!tickets_assigned_to_fkey(full_name),
+                requester:profiles!tickets_requester_id_fkey(full_name),
+                creator:profiles!tickets_created_by_fkey(full_name),
+                location:locations(name),
+                asset:assets(name, asset_code)
             `
             )
             .eq("id", createResult.id)
