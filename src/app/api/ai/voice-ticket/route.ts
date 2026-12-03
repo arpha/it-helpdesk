@@ -33,6 +33,7 @@ interface AssetRow {
 }
 
 interface AIExtractionResult {
+    corrected_transcript?: string;
     title: string;
     description: string;
     category: TicketCategory;
@@ -42,6 +43,63 @@ interface AIExtractionResult {
     location_id: string | null;
     asset_id: string | null;
     reasoning?: string;
+}
+
+function normalizeText(value: string | null | undefined): string {
+    return (value || "")
+        .toLowerCase()
+        .replace(/[^a-z0-9\s-]/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+}
+
+function tokenize(text: string): string[] {
+    const stopWords = new Set([
+        "di",
+        "ke",
+        "dari",
+        "yang",
+        "dan",
+        "atau",
+        "ada",
+        "ini",
+        "itu",
+        "tolong",
+        "buat",
+        "buatkan",
+        "tiket",
+        "ticket",
+        "laporan",
+        "bahwa",
+        "kendala",
+        "masalah",
+        "error",
+        "rusak",
+        "tidak",
+        "bisa",
+        "nya",
+        "untuk",
+        "pada",
+        "ruang",
+        "ruangan",
+        "unit",
+        "bagian",
+        "bu",
+        "pak",
+        "ibu",
+        "bapak",
+        "mas",
+        "mbak",
+        "habis",
+        "mati",
+        "putus",
+        "segera",
+        "hari",
+    ]);
+    return normalizeText(text)
+        .replace(/-/g, " ")
+        .split(" ")
+        .filter((t) => t.length >= 2 && !stopWords.has(t));
 }
 
 function levenshtein(a: string, b: string): number {
@@ -70,12 +128,82 @@ function stripHonorifics(name: string): string {
         .trim();
 }
 
+/**
+ * Bangun prompt kosakata rumah sakit + model perangkat/lokasi nyata dari DB
+ * agar Whisper lebih akurat mengenali kode huruf/angka seperti "LQ-310", "L3110", "IGD", dll.
+ */
+function buildWhisperPrompt(locations: LocationRow[], assets: AssetRow[]): string {
+    const uniqueAssetTerms = Array.from(
+        new Set(
+            assets
+                .map((a) => a.name.trim())
+                .filter(Boolean)
+                .slice(0, 20)
+        )
+    );
+    const uniqueLocations = locations
+        .map((l) => l.name.trim())
+        .filter(Boolean)
+        .slice(0, 15);
+
+    const baseTerms =
+        "Laporan kendala IT rumah sakit: SIMRS, SEP, BPJS, Epson LQ-310, LX-310, L3110, L3210, pita printer, tinta, toner, paper jam, jaringan WiFi, LAN, PC, laptop, UPS, fingerprint, Admission IGD, Farmasi, Poliklinik, kode aset AST.";
+
+    const dynamicTerms = [...uniqueAssetTerms, ...uniqueLocations].join(", ");
+    const full = dynamicTerms ? `${baseTerms} Perangkat & ruangan: ${dynamicTerms}.` : baseTerms;
+    // Whisper prompt ideal <= ~600 karakter
+    return full.slice(0, 600);
+}
+
+async function transcribeWithGroqWhisper(
+    audioFile: File,
+    whisperPrompt: string
+): Promise<string> {
+    const apiKey = process.env.GROQ_API_KEY || process.env.NEXT_PUBLIC_GROQ_API_KEY;
+    if (!apiKey) {
+        throw new Error("GROQ_API_KEY belum dikonfigurasi untuk transkripsi suara.");
+    }
+
+    const whisperModels = ["whisper-large-v3", "whisper-large-v3-turbo"];
+    let lastError = "";
+
+    for (const model of whisperModels) {
+        const whisperForm = new FormData();
+        whisperForm.append("file", audioFile, audioFile.name || "voice-ticket.webm");
+        whisperForm.append("model", model);
+        whisperForm.append("language", "id");
+        whisperForm.append("temperature", "0");
+        whisperForm.append("response_format", "json");
+        whisperForm.append("prompt", whisperPrompt);
+
+        const res = await fetch("https://api.groq.com/openai/v1/audio/transcriptions", {
+            method: "POST",
+            headers: {
+                Authorization: `Bearer ${apiKey}`,
+            },
+            body: whisperForm,
+        });
+
+        if (res.ok) {
+            const data = (await res.json()) as { text?: string };
+            const text = (data.text || "").trim();
+            if (text) return text;
+        } else {
+            lastError = `Whisper ${model} (${res.status}): ${await res.text()}`;
+            console.warn(lastError);
+        }
+    }
+
+    throw new Error(lastError || "Gagal transkripsi suara via Groq Whisper.");
+}
+
 function findBestProfileMatch(
     hint: string | null | undefined,
     transcript: string,
     profiles: ProfileRow[]
 ): ProfileRow | null {
     const cleanHint = stripHonorifics(hint || "");
+    const normTranscript = normalizeText(transcript);
     const searchTokens = cleanHint
         ? cleanHint.split(" ").filter((t) => t.length >= 2)
         : tokenize(transcript);
@@ -86,121 +214,77 @@ function findBestProfileMatch(
         .map((p) => {
             const fullName = normalizeText(p.full_name);
             const username = normalizeText(p.username);
-            const nameWords = fullName.split(" ").filter(Boolean);
+            if (!fullName && !username) return { profile: p, score: 0, matchedWords: 0 };
 
+            const nameWords = fullName.split(" ").filter((w) => w.length >= 2);
             let score = 0;
+            let matchedWords = 0;
 
-            if (cleanHint && fullName === cleanHint) score += 100;
-            if (cleanHint && fullName.includes(cleanHint) && cleanHint.length >= 4) score += 50;
+            if (cleanHint && fullName === cleanHint) score += 120;
+            if (fullName && normTranscript.includes(fullName) && fullName.length >= 5) {
+                score += 90;
+            }
+            if (cleanHint && fullName.includes(cleanHint) && cleanHint.length >= 4) {
+                score += 60;
+            }
 
             for (const tk of searchTokens) {
                 if (nameWords.includes(tk)) {
-                    score += 12;
+                    score += 15;
+                    matchedWords++;
                 } else if (fullName.includes(tk) || username.includes(tk)) {
-                    score += tk.length >= 4 ? 7 : 3;
+                    score += tk.length >= 4 ? 8 : 3;
+                    if (tk.length >= 4) matchedWords++;
                 } else if (tk.length >= 4) {
                     const hasFuzzy = nameWords.some(
                         (w) => Math.abs(w.length - tk.length) <= 1 && levenshtein(w, tk) <= 1
                     );
-                    if (hasFuzzy) score += 5;
+                    if (hasFuzzy) {
+                        score += 6;
+                        matchedWords++;
+                    }
                 }
             }
 
-            return { profile: p, score };
+            return { profile: p, score, matchedWords };
         })
-        .filter((x) => x.score >= 5)
+        .filter((x) => x.score >= 12 || (x.matchedWords >= 2 && x.score >= 10))
         .sort((a, b) => b.score - a.score);
 
     if (scored.length === 0) return null;
     if (scored.length === 1) return scored[0].profile;
-    // Pilih jika pemenang teratas jauh lebih tinggi atau cocok berdasarkan hint eksplisit
     if (scored[0].score > scored[1].score || cleanHint) {
         return scored[0].profile;
     }
     return null;
 }
 
-function normalizeText(value: string | null | undefined): string {
-    return (value || "")
-        .toLowerCase()
-        .replace(/[^a-z0-9\s-]/g, " ")
-        .replace(/\s+/g, " ")
-        .trim();
-}
+function findBestLocationMatch(
+    transcript: string,
+    locations: LocationRow[]
+): LocationRow | null {
+    const normTranscript = normalizeText(transcript);
+    const tokens = tokenize(transcript);
 
-function tokenize(text: string): string[] {
-    const stopWords = new Set([
-        "di",
-        "ke",
-        "dari",
-        "yang",
-        "dan",
-        "atau",
-        "ada",
-        "ini",
-        "itu",
-        "tolong",
-        "buat",
-        "buatkan",
-        "tiket",
-        "ticket",
-        "laporan",
-        "kendala",
-        "masalah",
-        "error",
-        "rusak",
-        "tidak",
-        "bisa",
-        "nya",
-        "untuk",
-        "pada",
-        "ruang",
-        "ruangan",
-        "unit",
-        "bagian",
-        "bu",
-        "pak",
-        "ibu",
-        "bapak",
-        "mas",
-        "mbak",
-    ]);
-    return normalizeText(text)
-        .split(" ")
-        .filter((t) => t.length >= 2 && !stopWords.has(t));
-}
+    const scored = locations
+        .map((l) => {
+            const normName = normalizeText(l.name);
+            const locWords = normName.split(" ").filter((w) => w.length >= 2);
+            let score = 0;
+            if (normName && normTranscript.includes(normName)) score += 30;
+            for (const w of locWords) {
+                if (tokens.includes(w)) score += 8;
+            }
+            return { location: l, score };
+        })
+        .filter((x) => x.score >= 8)
+        .sort((a, b) => b.score - a.score);
 
-async function transcribeWithGroqWhisper(audioFile: File): Promise<string> {
-    const apiKey = process.env.GROQ_API_KEY || process.env.NEXT_PUBLIC_GROQ_API_KEY;
-    if (!apiKey) {
-        throw new Error("GROQ_API_KEY belum dikonfigurasi untuk transkripsi suara.");
+    if (scored.length === 0) return null;
+    if (scored.length === 1 || scored[0].score > scored[1].score) {
+        return scored[0].location;
     }
-
-    const whisperForm = new FormData();
-    whisperForm.append("file", audioFile, audioFile.name || "voice-ticket.webm");
-    whisperForm.append("model", "whisper-large-v3-turbo");
-    whisperForm.append("language", "id");
-    whisperForm.append("response_format", "json");
-    whisperForm.append(
-        "prompt",
-        "Laporan kendala IT rumah sakit: SIMRS, SEP, BPJS, printer Epson, tinta, toner, paper jam, jaringan WiFi, LAN, PC, komputer, laptop, UPS, fingerprint, IGD, Farmasi, Poliklinik, Laboratorium, Radiologi, kode aset AST."
-    );
-
-    const res = await fetch("https://api.groq.com/openai/v1/audio/transcriptions", {
-        method: "POST",
-        headers: {
-            Authorization: `Bearer ${apiKey}`,
-        },
-        body: whisperForm,
-    });
-
-    if (!res.ok) {
-        const errText = await res.text();
-        throw new Error(`Gagal transkripsi suara (Whisper ${res.status}): ${errText}`);
-    }
-
-    const data = (await res.json()) as { text?: string };
-    return (data.text || "").trim();
+    return null;
 }
 
 function selectCandidateContext(
@@ -216,40 +300,41 @@ function selectCandidateContext(
         profiles.map((p) => [p.id, p.full_name || p.username || ""])
     );
 
-    // 1. Exact asset code check (e.g., AST-2026-0291)
     const exactCodeMatch = assets.find((a) =>
         normTranscript.includes(normalizeText(a.asset_code))
     );
 
-    // 2. Score assets against transcript tokens
     const scoredAssets = assets
         .map((a) => {
             const locName = a.location_id ? locationMap.get(a.location_id) || "" : "";
             const holderName = a.assigned_to ? profileMap.get(a.assigned_to) || "" : "";
             const haystack = normalizeText(
                 `${a.asset_code} ${a.name} ${locName} ${holderName}`
-            );
+            ).replace(/-/g, " ");
+            const haystackWords = haystack.split(" ").filter(Boolean);
 
             let score = 0;
             if (exactCodeMatch && exactCodeMatch.id === a.id) score += 100;
             for (const tk of tokens) {
-                if (haystack.includes(tk)) {
-                    score += tk.length >= 4 ? 3 : 2;
+                if (haystackWords.includes(tk)) {
+                    score += tk.length >= 4 ? 6 : 4;
+                } else if (haystack.includes(tk)) {
+                    score += tk.length >= 4 ? 4 : 2;
+                } else if (tk.length >= 2) {
+                    // Tangani salah dengar huruf model singkat seperti "lg" vs "lq" / "lv"
+                    const fuzzy = haystackWords.some(
+                        (w) => w.length === tk.length && levenshtein(w, tk) <= 1
+                    );
+                    if (fuzzy) score += 2;
                 }
             }
 
-            return {
-                asset: a,
-                locName,
-                holderName,
-                score,
-            };
+            return { asset: a, locName, holderName, score };
         })
         .filter((x) => x.score > 0)
         .sort((a, b) => b.score - a.score)
         .slice(0, 30);
 
-    // 3. Score profiles against transcript (support fuzzy match for minor Whisper typos)
     const scoredProfiles = profiles
         .map((p) => {
             const fullName = normalizeText(p.full_name);
@@ -274,14 +359,13 @@ function selectCandidateContext(
         .sort((a, b) => b.score - a.score)
         .slice(0, 30);
 
-    // 4. Score locations against transcript
     const scoredLocations = locations
         .map((l) => {
             const normName = normalizeText(l.name);
             let score = 0;
-            if (normName && normTranscript.includes(normName)) score += 10;
+            if (normName && normTranscript.includes(normName)) score += 15;
             for (const tk of tokens) {
-                if (normName.includes(tk)) score += 3;
+                if (normName.includes(tk)) score += 4;
             }
             return { location: l, score };
         })
@@ -293,9 +377,13 @@ function selectCandidateContext(
         exactCodeMatch,
         candidateAssets: scoredAssets,
         candidateProfiles:
-            scoredProfiles.length > 0 ? scoredProfiles : profiles.slice(0, 15).map((p) => ({ profile: p, score: 0 })),
+            scoredProfiles.length > 0
+                ? scoredProfiles
+                : profiles.slice(0, 20).map((p) => ({ profile: p, score: 0 })),
         candidateLocations:
-            scoredLocations.length > 0 ? scoredLocations : locations.slice(0, 20).map((l) => ({ location: l, score: 0 })),
+            scoredLocations.length > 0
+                ? scoredLocations
+                : locations.slice(0, 20).map((l) => ({ location: l, score: 0 })),
     };
 }
 
@@ -306,7 +394,7 @@ function sanitizeCategory(raw: string | undefined, transcript: string): TicketCa
     }
     const q = transcript.toLowerCase();
     if (
-        /(printer|tinta|toner|paper jam|laptop|komputer|\bpc\b|monitor|layar|keyboard|mouse|scanner|ups|fingerprint|hardware)/.test(
+        /(printer|pita|tinta|toner|paper jam|laptop|komputer|\bpc\b|monitor|layar|keyboard|mouse|scanner|ups|fingerprint|hardware)/.test(
             q
         )
     ) {
@@ -333,6 +421,20 @@ function sanitizePriority(raw: string | undefined, transcript: string): TicketPr
     return "medium";
 }
 
+function parseJsonFromLLM(rawText: string): Partial<AIExtractionResult> | null {
+    if (!rawText) return null;
+    try {
+        // Buang tag <think>...</think> jika model reasoning memunculkannya
+        const withoutThink = rawText.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+        const jsonMatch = withoutThink.match(/\{[\s\S]*\}/);
+        if (!jsonMatch) return null;
+        return JSON.parse(jsonMatch[0]) as Partial<AIExtractionResult>;
+    } catch (err) {
+        console.warn("Failed to parse LLM JSON output:", err, rawText);
+        return null;
+    }
+}
+
 async function extractTicketWithAI(params: {
     transcript: string;
     profiles: ProfileRow[];
@@ -346,11 +448,11 @@ async function extractTicketWithAI(params: {
     const assetsListText =
         candidateAssets.length > 0
             ? candidateAssets
-                  .map(
-                      ({ asset, locName, holderName }) =>
-                          `- id="${asset.id}" | kode="${asset.asset_code}" | nama="${asset.name}" | lokasi="${locName || "-"}" | pemegang="${holderName || "-"}"`
-                  )
-                  .join("\n")
+                .map(
+                    ({ asset, locName, holderName }) =>
+                        `- id="${asset.id}" | kode="${asset.asset_code}" | nama="${asset.name}" | lokasi="${locName || "-"}" | pemegang="${holderName || "-"}"`
+                )
+                .join("\n")
             : "(Tidak ada kandidat aset yang cocok)";
 
     const profilesListText = candidateProfiles
@@ -365,10 +467,14 @@ async function extractTicketWithAI(params: {
         .join("\n");
 
     const systemPrompt = `Anda adalah Asisten AI IT Helpdesk Rumah Sakit (SI-Mantap).
-Tugas Anda mengubah transkrip suara laporan kendala menjadi JSON terstruktur untuk langsung membuat tiket Helpdesk.
+Tugas Anda mengubah transkrip suara laporan kendala menjadi 1 objek JSON valid untuk langsung membuat tiket Helpdesk.
+
+KOREKSI TRANSKRIP SUARA:
+- Transkrip suara kadang salah dengar huruf/istilah teknis (contoh: "LG-310" atau "LV-310" padahal di KANDIDAT ASET tertulis "LQ-310", atau "sim rs" -> "SIMRS", "epson" -> "Epson").
+- Jika pada KANDIDAT ASET atau KANDIDAT LOKASI/PEGAWAI ada nama resmi yang jelas dimaksudkan oleh pelapor, perbaiki penulisan pada "corrected_transcript", "title", dan "description".
 
 ATURAN KATEGORI (pilih TEPAT SATU):
-- "hardware": perangkat fisik (printer, tinta/toner habis, paper jam, PC/laptop mati, monitor, keyboard, mouse, scanner, UPS, fingerprint).
+- "hardware": perangkat fisik (printer, pita/tinta/toner habis, paper jam, PC/laptop mati, monitor, keyboard, mouse, scanner, UPS, fingerprint).
 - "software": aplikasi error/hang, SIMRS, SEP, Windows, Office, login/lupa password, install/update aplikasi.
 - "network": WiFi putus, internet lambat/mati, LAN, kabel jaringan, router, switch, IP conflict.
 - "data": backup, restore, database, ekspor/impor data, file hilang/korup.
@@ -376,17 +482,18 @@ ATURAN KATEGORI (pilih TEPAT SATU):
 ATURAN PRIORITAS SLA (pilih TEPAT SATU):
 - "urgent" (<= 4 jam): layanan pasien/operasional lumpuh total, server/SIMRS down, atau disebut darurat/urgent/sekarang juga.
 - "high" (<= 8 jam): menghambat kerja unit secara signifikan, atau disebut segera/hari ini/penting/cepat.
-- "medium" (<= 24 jam): default untuk kendala rutin/normal (mis. tinta habis, permintaan pasang aplikasi).
+- "medium" (<= 24 jam): default untuk kendala rutin/normal (mis. pita/tinta habis, permintaan pasang aplikasi).
 - "low" (<= 48 jam): permintaan minor / tidak mendesak ("kapan sempat", "tidak buru-buru").
 
 ATURAN PENCOCOKAN DATABASE (JANGAN MENGARANG UUID!):
 - Gunakan HANYA id yang ada di daftar kandidat di bawah, atau null jika tidak yakin / tidak disebutkan.
-- Untuk "asset_id":
-  * Isi HANYA jika ada kecocokan jelas (kode aset cocok, atau kombinasi perangkat + lokasi/pemegang menunjuk tepat 1 aset).
-  * Jika di satu lokasi ada beberapa aset sejenis yang ambigu atau perangkat tidak ada di daftar, set "asset_id": null (namun tetap isi "location_id" jika lokasi cocok).
 - Untuk "requester_id" dan "requester_name":
-  * Jika di ucapan disebut nama pelapor / pemohon (mis. "pelapor Bu Vina", "dari Pak Budi", "atas nama Selly"), isi "requester_name" dengan nama yang disebut dan pilih "requester_id" yang paling cocok dari KANDIDAT PEGAWAI.
-  * Jika tidak ada nama pelapor yang disebut, set keduanya null.
+  * Jika di ucapan disebut nama pelapor / pemohon (mis. "dari Ricky Prasetya", "pelapor Bu Vina"), isi "requester_name" dengan nama yang disebut dan pilih "requester_id" yang paling cocok dari KANDIDAT PEGAWAI.
+  * Jika tidak disebut, set keduanya null.
+- Untuk "location_id": pilih id dari KANDIDAT LOKASI yang paling cocok dengan lokasi yang disebut (mis. "admission IGD" -> IGD / Admission).
+- Untuk "asset_id":
+  * Isi HANYA jika ada kecocokan jelas (kode aset cocok, atau kombinasi perangkat + lokasi/pemegang menunjuk 1 aset di KANDIDAT ASET).
+  * Jika di lokasi tersebut ada beberapa aset sejenis yang ambigu, set null namun tetap isi "location_id".
 
 KANDIDAT LOKASI:
 ${locationsListText}
@@ -397,29 +504,31 @@ ${profilesListText}
 KANDIDAT ASET AKTIF:
 ${assetsListText}
 
-FORMAT OUTPUT WAJIB JSON VALID SAJA (tanpa markdown):
+BALAS HANYA DENGAN JSON VALID TANPA TEKS TAMBAHAN:
 {
-  "title": "Judul singkat padat maks 75 karakter (Bahasa Indonesia baku)",
-  "description": "Deskripsi kendala yang rapi, jelas, mencakup lokasi/perangkat/keluhan sesuai transkrip",
-  "category": "hardware | software | data | network",
-  "priority": "low | medium | high | urgent",
-  "requester_id": "uuid atau null",
-  "requester_name": "nama pelapor yang disebut di suara atau null",
-  "location_id": "uuid atau null",
-  "asset_id": "uuid atau null",
+  "corrected_transcript": "Transkrip yang sudah diperbaiki istilah teknis/modelnya jika ada salah dengar",
+  "title": "Judul kendala ringkas tanpa nama pelapor (contoh: 'Pita Printer Epson LQ-310 Habis di Admission IGD', maks 75 karakter)",
+  "description": "Deskripsi kendala yang rapi, jelas, mencakup lokasi/perangkat/keluhan",
+  "category": "hardware",
+  "priority": "medium",
+  "requester_id": null,
+  "requester_name": null,
+  "location_id": null,
+  "asset_id": null,
   "reasoning": "Alasan singkat pemilihan kategori, prioritas, pelapor, dan aset"
 }`;
 
     const groqKey = process.env.GROQ_API_KEY || process.env.NEXT_PUBLIC_GROQ_API_KEY;
     const geminiKey = process.env.GOOGLE_GEMINI_API_KEY;
 
-    let rawJsonText = "";
+    let parsed: Partial<AIExtractionResult> | null = null;
 
     if (groqKey) {
         const modelsToTry = [
             "llama-3.3-70b-versatile",
-            process.env.GROQ_MODEL || "openai/gpt-oss-20b",
             "llama-3.1-8b-instant",
+            process.env.GROQ_MODEL || "openai/gpt-oss-20b",
+            "qwen/qwen3.6-27b",
         ];
 
         for (const model of modelsToTry) {
@@ -437,8 +546,7 @@ FORMAT OUTPUT WAJIB JSON VALID SAJA (tanpa markdown):
                             { role: "user", content: `Transkrip suara pelapor:\n"${transcript}"` },
                         ],
                         temperature: 0.1,
-                        max_tokens: 700,
-                        response_format: { type: "json_object" },
+                        max_tokens: 800,
                     }),
                 });
 
@@ -446,8 +554,16 @@ FORMAT OUTPUT WAJIB JSON VALID SAJA (tanpa markdown):
                     const data = (await res.json()) as {
                         choices?: Array<{ message?: { content?: string } }>;
                     };
-                    rawJsonText = data.choices?.[0]?.message?.content || "";
-                    if (rawJsonText) break;
+                    const content = data.choices?.[0]?.message?.content || "";
+                    const candidateParsed = parseJsonFromLLM(content);
+                    if (candidateParsed && candidateParsed.title) {
+                        parsed = candidateParsed;
+                        break;
+                    }
+                    console.warn(`Groq model ${model} returned non-JSON or empty title:`, content);
+                } else {
+                    const errBody = await res.text();
+                    console.warn(`Groq model ${model} HTTP ${res.status}:`, errBody);
                 }
             } catch (err) {
                 console.warn(`Voice ticket extraction failed on Groq model ${model}:`, err);
@@ -455,7 +571,7 @@ FORMAT OUTPUT WAJIB JSON VALID SAJA (tanpa markdown):
         }
     }
 
-    if (!rawJsonText && geminiKey) {
+    if (!parsed && geminiKey) {
         try {
             const res = await fetch(
                 `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${geminiKey}`,
@@ -474,7 +590,7 @@ FORMAT OUTPUT WAJIB JSON VALID SAJA (tanpa markdown):
                         ],
                         generationConfig: {
                             temperature: 0.1,
-                            maxOutputTokens: 700,
+                            maxOutputTokens: 800,
                             responseMimeType: "application/json",
                         },
                     }),
@@ -484,24 +600,11 @@ FORMAT OUTPUT WAJIB JSON VALID SAJA (tanpa markdown):
                 const data = (await res.json()) as {
                     candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
                 };
-                rawJsonText = data.candidates?.[0]?.content?.parts?.[0]?.text || "";
+                const content = data.candidates?.[0]?.content?.parts?.[0]?.text || "";
+                parsed = parseJsonFromLLM(content);
             }
         } catch (err) {
             console.warn("Gemini fallback extraction failed:", err);
-        }
-    }
-
-    let parsed: Partial<AIExtractionResult> = {};
-    if (rawJsonText) {
-        try {
-            const cleaned = rawJsonText
-                .replace(/^```json\s*/i, "")
-                .replace(/^```\s*/i, "")
-                .replace(/\s*```$/i, "")
-                .trim();
-            parsed = JSON.parse(cleaned) as Partial<AIExtractionResult>;
-        } catch (err) {
-            console.warn("Failed to parse AI JSON output:", err, rawJsonText);
         }
     }
 
@@ -509,49 +612,78 @@ FORMAT OUTPUT WAJIB JSON VALID SAJA (tanpa markdown):
     const validLocationIds = new Set(locations.map((l) => l.id));
     const validAssetIds = new Set(assets.map((a) => a.id));
 
-    const cleanTitle = (parsed.title || "").trim() || (transcript.length > 75 ? transcript.slice(0, 72) + "..." : transcript);
-    const cleanDescription = (parsed.description || "").trim() || transcript;
+    const correctedTranscript = (parsed?.corrected_transcript || "").trim() || transcript;
 
+    // 1. Resolve Pelapor (AI id -> fuzzy match by requester_name -> scan langsung dari transkrip)
     let finalRequesterId =
-        parsed.requester_id && validProfileIds.has(parsed.requester_id)
+        parsed?.requester_id && validProfileIds.has(parsed.requester_id)
             ? parsed.requester_id
             : null;
 
-    // Fallback pencocokan deterministik / fuzzy jika AI menyebut nama pelapor tapi requester_id kosong
-    if (!finalRequesterId && parsed.requester_name) {
-        const matchedProfile = findBestProfileMatch(parsed.requester_name, transcript, profiles);
+    if (!finalRequesterId) {
+        const matchedProfile = findBestProfileMatch(
+            parsed?.requester_name,
+            correctedTranscript,
+            profiles
+        );
         if (matchedProfile) {
             finalRequesterId = matchedProfile.id;
         }
     }
 
-    const finalLocationId =
-        parsed.location_id && validLocationIds.has(parsed.location_id)
+    // 2. Resolve Lokasi (AI id -> fallback scan transkrip terhadap daftar locations)
+    let finalLocationId =
+        parsed?.location_id && validLocationIds.has(parsed.location_id)
             ? parsed.location_id
             : null;
-    let finalAssetId =
-        parsed.asset_id && validAssetIds.has(parsed.asset_id) ? parsed.asset_id : null;
 
-    // Pastikan exact asset_code match diprioritaskan
+    if (!finalLocationId) {
+        const matchedLoc = findBestLocationMatch(correctedTranscript, locations);
+        if (matchedLoc) {
+            finalLocationId = matchedLoc.id;
+        }
+    }
+
+    // 3. Resolve Aset (AI id -> exact code -> single strong candidate match)
+    let finalAssetId =
+        parsed?.asset_id && validAssetIds.has(parsed.asset_id) ? parsed.asset_id : null;
+
     if (!finalAssetId && exactCodeMatch) {
         finalAssetId = exactCodeMatch.id;
     }
 
+    if (!finalAssetId && candidateAssets.length > 0) {
+        // Jika ada 1 aset dengan skor sangat menonjol dibanding yang lain (mis. perangkat + lokasi cocok persis)
+        const top = candidateAssets[0];
+        const second = candidateAssets[1];
+        if (top.score >= 10 && (!second || top.score >= second.score + 4)) {
+            finalAssetId = top.asset.id;
+        }
+    }
+
+    const cleanTitle =
+        (parsed?.title || "").trim() ||
+        (correctedTranscript.length > 75
+            ? correctedTranscript.slice(0, 72) + "..."
+            : correctedTranscript);
+    const cleanDescription = (parsed?.description || "").trim() || correctedTranscript;
+
     const spokenRequesterNote =
-        !finalRequesterId && parsed.requester_name
+        !finalRequesterId && parsed?.requester_name
             ? `\nPelapor disebut: ${parsed.requester_name}`
             : "";
 
     return {
+        corrected_transcript: correctedTranscript,
         title: cleanTitle.slice(0, 120),
-        description: `${cleanDescription}${spokenRequesterNote}\n\n[Dibuat otomatis via Voice AI — Transkrip: "${transcript}"]`,
-        category: sanitizeCategory(parsed.category, transcript),
-        priority: sanitizePriority(parsed.priority, transcript),
+        description: `${cleanDescription}${spokenRequesterNote}\n\n[Dibuat otomatis via Voice AI — Transkrip: "${correctedTranscript}"]`,
+        category: sanitizeCategory(parsed?.category, correctedTranscript),
+        priority: sanitizePriority(parsed?.priority, correctedTranscript),
         requester_id: finalRequesterId,
-        requester_name: parsed.requester_name || null,
+        requester_name: parsed?.requester_name || null,
         location_id: finalLocationId,
         asset_id: finalAssetId,
-        reasoning: parsed.reasoning,
+        reasoning: parsed?.reasoning,
     };
 }
 
@@ -572,44 +704,7 @@ export async function POST(request: NextRequest) {
             );
         }
 
-        const contentType = request.headers.get("content-type") || "";
-        let transcript = "";
-
-        if (contentType.includes("multipart/form-data")) {
-            const formData = await request.formData();
-            const audio = formData.get("audio") as File | null;
-            const manualText = ((formData.get("text") as string) || "").trim();
-
-            if (audio && audio.size > 0) {
-                if (audio.size > 4 * 1024 * 1024) {
-                    return NextResponse.json(
-                        {
-                            success: false,
-                            error: "Ukuran rekaman terlalu besar (maks. 4 MB). Mohon persingkat rekaman.",
-                        },
-                        { status: 400 }
-                    );
-                }
-                transcript = await transcribeWithGroqWhisper(audio);
-            } else if (manualText) {
-                transcript = manualText;
-            }
-        } else {
-            const body = (await request.json()) as { text?: string };
-            transcript = (body.text || "").trim();
-        }
-
-        if (!transcript || transcript.length < 5) {
-            return NextResponse.json(
-                {
-                    success: false,
-                    error: "Suara tidak terdengar jelas atau terlalu singkat. Mohon ulangi rekaman.",
-                },
-                { status: 400 }
-            );
-        }
-
-        // Ambil kandidat data aktif dari database secara paralel
+        // Ambil data kandidat aktif dulu agar bisa dipakai untuk memperkaya prompt Whisper & pencocokan AI
         const adminSupabase = createAdminClient();
         const [profilesRes, locationsRes, assetsRes] = await Promise.all([
             adminSupabase
@@ -631,6 +726,44 @@ export async function POST(request: NextRequest) {
         const locations = (locationsRes.data || []) as LocationRow[];
         const assets = (assetsRes.data || []) as AssetRow[];
 
+        const contentType = request.headers.get("content-type") || "";
+        let transcript = "";
+
+        if (contentType.includes("multipart/form-data")) {
+            const formData = await request.formData();
+            const audio = formData.get("audio") as File | null;
+            const manualText = ((formData.get("text") as string) || "").trim();
+
+            if (audio && audio.size > 0) {
+                if (audio.size > 4 * 1024 * 1024) {
+                    return NextResponse.json(
+                        {
+                            success: false,
+                            error: "Ukuran rekaman terlalu besar (maks. 4 MB). Mohon persingkat rekaman.",
+                        },
+                        { status: 400 }
+                    );
+                }
+                const whisperPrompt = buildWhisperPrompt(locations, assets);
+                transcript = await transcribeWithGroqWhisper(audio, whisperPrompt);
+            } else if (manualText) {
+                transcript = manualText;
+            }
+        } else {
+            const body = (await request.json()) as { text?: string };
+            transcript = (body.text || "").trim();
+        }
+
+        if (!transcript || transcript.length < 5) {
+            return NextResponse.json(
+                {
+                    success: false,
+                    error: "Suara tidak terdengar jelas atau terlalu singkat. Mohon ulangi rekaman.",
+                },
+                { status: 400 }
+            );
+        }
+
         const extracted = await extractTicketWithAI({
             transcript,
             profiles,
@@ -638,14 +771,12 @@ export async function POST(request: NextRequest) {
             assets,
         });
 
-        // Jika aset cocok & lokasi belum terisi, pakai lokasi dari aset tersebut
         const matchedAsset = extracted.asset_id
             ? assets.find((a) => a.id === extracted.asset_id) || null
             : null;
         const resolvedLocationId =
             extracted.location_id || matchedAsset?.location_id || undefined;
 
-        // Langsung buat tiket (otomatis Round Robin di createTicket)
         const createResult = await createTicket({
             title: extracted.title,
             description: extracted.description,
@@ -666,7 +797,6 @@ export async function POST(request: NextRequest) {
             );
         }
 
-        // Ambil detail tiket yang baru terbuat (teknisi Round Robin, pelapor, lokasi, aset)
         const { data: createdTicket } = await adminSupabase
             .from("tickets")
             .select(
@@ -688,8 +818,12 @@ export async function POST(request: NextRequest) {
 
         const pickName = (rel: unknown): string | null => {
             if (!rel) return null;
-            if (Array.isArray(rel)) return (rel[0] as { full_name?: string; name?: string })?.full_name || (rel[0] as { name?: string })?.name || null;
-            return (rel as { full_name?: string; name?: string }).full_name || (rel as { name?: string }).name || null;
+            if (Array.isArray(rel)) {
+                const first = rel[0] as { full_name?: string; name?: string } | undefined;
+                return first?.full_name || first?.name || null;
+            }
+            const obj = rel as { full_name?: string; name?: string };
+            return obj.full_name || obj.name || null;
         };
 
         const assetObj = createdTicket?.asset
@@ -700,7 +834,7 @@ export async function POST(request: NextRequest) {
 
         return NextResponse.json({
             success: true,
-            transcript,
+            transcript: extracted.corrected_transcript || transcript,
             reasoning: extracted.reasoning || null,
             ticket: {
                 id: createResult.id,
@@ -710,7 +844,9 @@ export async function POST(request: NextRequest) {
                 status: createdTicket?.status || "open",
                 assigneeName: pickName(createdTicket?.assignee),
                 requesterName:
-                    pickName(createdTicket?.requester) || pickName(createdTicket?.creator),
+                    pickName(createdTicket?.requester) ||
+                    extracted.requester_name ||
+                    pickName(createdTicket?.creator),
                 locationName: pickName(createdTicket?.location),
                 assetLabel: assetObj
                     ? `${(assetObj as { name: string }).name} (${(assetObj as { asset_code: string }).asset_code})`
