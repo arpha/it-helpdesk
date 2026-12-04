@@ -27,6 +27,7 @@ interface AssetRow {
     asset_code: string;
     name: string;
     serial_number: string | null;
+    location?: string | null;
     location_id: string | null;
     assigned_to: string | null;
     status: string;
@@ -259,6 +260,48 @@ function findBestProfileMatch(
     return null;
 }
 
+const GENERIC_LOCATION_WORDS = new Set([
+    "ruang",
+    "ruangan",
+    "unit",
+    "bagian",
+    "instalasi",
+    "poli",
+]);
+
+const GENERIC_DEVICE_WORDS = new Set([
+    "printer",
+    "laptop",
+    "komputer",
+    "monitor",
+    "scanner",
+    "keyboard",
+    "mouse",
+    "router",
+    "switch",
+    "kabel",
+    "server",
+    "pc",
+    "ups",
+    "fingerprint",
+    "telepon",
+    "mesin",
+]);
+
+function isModelCodeToken(token: string): boolean {
+    return /^(?=.*\d)[a-z0-9-]+$/i.test(token);
+}
+
+function extractJoinedModelTokens(text: string): string[] {
+    const joined: string[] = [];
+    const normalized = normalizeText(text);
+    const matches = normalized.matchAll(/\b([a-z]{1,4})[\s-]+(\d{2,5})\b/gi);
+    for (const match of matches) {
+        joined.push(`${match[1]}${match[2]}`.toLowerCase());
+    }
+    return joined;
+}
+
 function findBestLocationMatch(
     transcript: string,
     locations: LocationRow[]
@@ -270,14 +313,36 @@ function findBestLocationMatch(
         .map((l) => {
             const normName = normalizeText(l.name);
             const locWords = normName.split(" ").filter((w) => w.length >= 2);
+            const significantWords = locWords.filter((w) => !GENERIC_LOCATION_WORDS.has(w));
+            const wordsToCheck = significantWords.length > 0 ? significantWords : locWords;
+
             let score = 0;
-            if (normName && normTranscript.includes(normName)) score += 30;
-            for (const w of locWords) {
-                if (tokens.includes(w)) score += 8;
+            let matchedWords = 0;
+
+            if (normName && normTranscript.includes(normName)) {
+                score += 30;
+                if (
+                    normTranscript.includes(`di ${normName}`) ||
+                    normTranscript.includes(`ke ${normName}`)
+                ) {
+                    score += 10;
+                }
             }
+
+            for (const w of wordsToCheck) {
+                if (tokens.includes(w)) {
+                    score += 10;
+                    matchedWords++;
+                }
+            }
+
+            if (wordsToCheck.length > 0 && matchedWords === wordsToCheck.length) {
+                score += 12 + Math.max(0, 4 - wordsToCheck.length);
+            }
+
             return { location: l, score };
         })
-        .filter((x) => x.score >= 8)
+        .filter((x) => x.score >= 10)
         .sort((a, b) => b.score - a.score);
 
     if (scored.length === 0) return null;
@@ -294,38 +359,79 @@ function selectCandidateContext(
     assets: AssetRow[]
 ) {
     const normTranscript = normalizeText(transcript);
-    const tokens = tokenize(transcript);
+    const compactTranscript = normTranscript.replace(/[\s-]+/g, "");
+    const tokens = Array.from(
+        new Set([...tokenize(transcript), ...extractJoinedModelTokens(transcript)])
+    );
     const locationMap = new Map(locations.map((l) => [l.id, l.name]));
     const profileMap = new Map(
         profiles.map((p) => [p.id, p.full_name || p.username || ""])
     );
 
-    const exactCodeMatch = assets.find((a) =>
-        normTranscript.includes(normalizeText(a.asset_code))
-    );
+    const exactCodeMatch = assets.find((a) => {
+        const normCode = normalizeText(a.asset_code);
+        return (
+            Boolean(normCode) &&
+            (normTranscript.includes(normCode) ||
+                compactTranscript.includes(normCode.replace(/[\s-]+/g, "")))
+        );
+    });
 
     const scoredAssets = assets
         .map((a) => {
-            const locName = a.location_id ? locationMap.get(a.location_id) || "" : "";
+            const locName = (a.location_id ? locationMap.get(a.location_id) : "") || a.location || "";
             const holderName = a.assigned_to ? profileMap.get(a.assigned_to) || "" : "";
             const haystack = normalizeText(
-                `${a.asset_code} ${a.name} ${locName} ${holderName}`
+                `${a.asset_code} ${a.name} ${a.serial_number || ""} ${locName} ${holderName}`
             ).replace(/-/g, " ");
             const haystackWords = haystack.split(" ").filter(Boolean);
+            const compactHaystack = haystack.replace(/\s+/g, "");
 
             let score = 0;
             if (exactCodeMatch && exactCodeMatch.id === a.id) score += 100;
+            if (
+                a.serial_number &&
+                normalizeText(a.serial_number).length >= 5 &&
+                normTranscript.includes(normalizeText(a.serial_number))
+            ) {
+                score += 80;
+            }
+
             for (const tk of tokens) {
-                if (haystackWords.includes(tk)) {
-                    score += tk.length >= 4 ? 6 : 4;
-                } else if (haystack.includes(tk)) {
-                    score += tk.length >= 4 ? 4 : 2;
-                } else if (tk.length >= 2) {
-                    // Tangani salah dengar huruf model singkat seperti "lg" vs "lq" / "lv"
-                    const fuzzy = haystackWords.some(
-                        (w) => w.length === tk.length && levenshtein(w, tk) <= 1
-                    );
-                    if (fuzzy) score += 2;
+                if (isModelCodeToken(tk)) {
+                    // Kode model/seri (mis. G4770, LQ310, L3110) bobotnya jauh lebih tinggi
+                    // dibanding kata umum seperti "printer" agar tidak kalah atau seri skor.
+                    if (haystackWords.includes(tk) || compactHaystack.includes(tk)) {
+                        score += 28;
+                    } else if (haystack.includes(tk)) {
+                        score += 18;
+                    } else {
+                        const fuzzyModel = haystackWords.some(
+                            (w) =>
+                                isModelCodeToken(w) &&
+                                w.length === tk.length &&
+                                levenshtein(w, tk) <= 1
+                        );
+                        if (fuzzyModel) score += 12;
+                    }
+                } else if (!GENERIC_DEVICE_WORDS.has(tk)) {
+                    if (haystackWords.includes(tk)) {
+                        score += tk.length >= 4 ? 8 : 5;
+                    } else if (haystack.includes(tk)) {
+                        score += 4;
+                    } else if (tk.length >= 2 && tk.length <= 3) {
+                        // Tangani salah dengar huruf model singkat seperti "lg" vs "lq" / "lv"
+                        const fuzzyShort = haystackWords.some(
+                            (w) => w.length === tk.length && levenshtein(w, tk) <= 1
+                        );
+                        if (fuzzyShort) score += 3;
+                    }
+                } else {
+                    if (haystackWords.includes(tk)) {
+                        score += 3;
+                    } else if (haystack.includes(tk)) {
+                        score += 2;
+                    }
                 }
             }
 
@@ -394,7 +500,7 @@ function sanitizeCategory(raw: string | undefined, transcript: string): TicketCa
     }
     const q = transcript.toLowerCase();
     if (
-        /(printer|pita|tinta|toner|paper jam|laptop|komputer|\bpc\b|monitor|layar|keyboard|mouse|scanner|ups|fingerprint|hardware)/.test(
+        /(printer|pita|tinta|toner|paper jam|ngeprit|ngeprint|\bprint\b|cetak|laptop|komputer|\bpc\b|monitor|layar|keyboard|mouse|scanner|ups|fingerprint|hardware)/.test(
             q
         )
     ) {
@@ -416,9 +522,32 @@ function sanitizePriority(raw: string | undefined, transcript: string): TicketPr
     }
     const q = transcript.toLowerCase();
     if (/(urgent|darurat|kritis|lumpuh|mati total|sekarang juga)/.test(q)) return "urgent";
-    if (/(segera|hari ini|penting|cepat|prioritas tinggi)/.test(q)) return "high";
+    if (/(segera|secepatnya|hari ini|penting|cepat|prioritas tinggi)/.test(q)) return "high";
     if (/(tidak buru-buru|kapan sempat|nanti|minor|santai)/.test(q)) return "low";
     return "medium";
+}
+
+function buildFallbackTitle(transcript: string): string {
+    let cleaned = transcript
+        .trim()
+        .replace(
+            /^(ada\s+)?(laporan|kendala|keluhan|pengaduan|permintaan)\s+(dari\s+[\w.'\-\s]{2,40}?\s+)?(bahwa|kalau|tentang)?\s*/i,
+            ""
+        )
+        .replace(/^(tolong\s+)?(buatkan|bikin)\s+tiket\s+(untuk\s+)?/i, "")
+        .replace(
+            /\s*,?\s*(mohon|tolong|minta tolong)\s+(segera\s+)?(diperbaiki|ditangani|dibantu|dicek|perbaiki)(\s+(secepatnya|segera|hari ini|urgent|darurat))?[.!]*$/i,
+            ""
+        )
+        .replace(/\s+/g, " ")
+        .trim();
+
+    if (!cleaned || cleaned.length < 5) {
+        cleaned = transcript.trim();
+    }
+
+    const capitalized = cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+    return capitalized.length > 75 ? capitalized.slice(0, 72).trimEnd() + "..." : capitalized;
 }
 
 function parseJsonFromLLM(rawText: string): Partial<AIExtractionResult> | null {
@@ -524,12 +653,15 @@ BALAS HANYA DENGAN JSON VALID TANPA TEKS TAMBAHAN:
     let parsed: Partial<AIExtractionResult> | null = null;
 
     if (groqKey) {
-        const modelsToTry = [
-            "llama-3.3-70b-versatile",
-            "llama-3.1-8b-instant",
-            process.env.GROQ_MODEL || "openai/gpt-oss-20b",
-            "qwen/qwen3.6-27b",
-        ];
+        const modelsToTry = Array.from(
+            new Set([
+                process.env.GROQ_MODEL || "openai/gpt-oss-20b",
+                "llama-3.3-70b-versatile",
+                "openai/gpt-oss-120b",
+                "qwen/qwen3.6-27b",
+                "llama-3.1-8b-instant",
+            ])
+        );
 
         for (const model of modelsToTry) {
             try {
@@ -546,7 +678,7 @@ BALAS HANYA DENGAN JSON VALID TANPA TEKS TAMBAHAN:
                             { role: "user", content: `Transkrip suara pelapor:\n"${transcript}"` },
                         ],
                         temperature: 0.1,
-                        max_tokens: 800,
+                        max_tokens: 2048,
                     }),
                 });
 
@@ -556,11 +688,17 @@ BALAS HANYA DENGAN JSON VALID TANPA TEKS TAMBAHAN:
                     };
                     const content = data.choices?.[0]?.message?.content || "";
                     const candidateParsed = parseJsonFromLLM(content);
-                    if (candidateParsed && candidateParsed.title) {
+                    if (
+                        candidateParsed &&
+                        (candidateParsed.title ||
+                            candidateParsed.description ||
+                            candidateParsed.asset_id ||
+                            candidateParsed.location_id)
+                    ) {
                         parsed = candidateParsed;
                         break;
                     }
-                    console.warn(`Groq model ${model} returned non-JSON or empty title:`, content);
+                    console.warn(`Groq model ${model} returned non-JSON or empty extraction:`, content);
                 } else {
                     const errBody = await res.text();
                     console.warn(`Groq model ${model} HTTP ${res.status}:`, errBody);
@@ -653,19 +791,23 @@ BALAS HANYA DENGAN JSON VALID TANPA TEKS TAMBAHAN:
     }
 
     if (!finalAssetId && candidateAssets.length > 0) {
-        // Jika ada 1 aset dengan skor sangat menonjol dibanding yang lain (mis. perangkat + lokasi cocok persis)
+        // Jika ada 1 aset dengan skor menonjol (mis. kode model/seri cocok, atau perangkat + lokasi unik)
         const top = candidateAssets[0];
         const second = candidateAssets[1];
-        if (top.score >= 10 && (!second || top.score >= second.score + 4)) {
+        if (top.score >= 12 && (!second || top.score >= second.score + 4)) {
             finalAssetId = top.asset.id;
         }
     }
 
+    if (!finalLocationId && finalAssetId) {
+        const matchedAsset = assets.find((a) => a.id === finalAssetId);
+        if (matchedAsset?.location_id && validLocationIds.has(matchedAsset.location_id)) {
+            finalLocationId = matchedAsset.location_id;
+        }
+    }
+
     const cleanTitle =
-        (parsed?.title || "").trim() ||
-        (correctedTranscript.length > 75
-            ? correctedTranscript.slice(0, 72) + "..."
-            : correctedTranscript);
+        (parsed?.title || "").trim() || buildFallbackTitle(correctedTranscript);
     const cleanDescription = (parsed?.description || "").trim() || correctedTranscript;
 
     const spokenRequesterNote =
@@ -714,8 +856,8 @@ export async function POST(request: NextRequest) {
             adminSupabase.from("locations").select("id, name"),
             adminSupabase
                 .from("assets")
-                .select("id, asset_code, name, serial_number, location_id, assigned_to, status")
-                .not("status", "in", '("damage","disposed")'),
+                .select("id, asset_code, name, serial_number, location, location_id, assigned_to, status")
+                .not("status", "in", "(damage,disposed)"),
         ]);
 
         if (profilesRes.error) console.error("Voice ticket profiles query error:", profilesRes.error);
