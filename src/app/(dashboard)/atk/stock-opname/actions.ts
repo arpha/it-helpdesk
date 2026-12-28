@@ -79,25 +79,28 @@ export async function getStockOpnameSessions(): Promise<StockOpnameSession[]> {
         `)
         .order("created_at", { ascending: false });
 
-    // Get item counts
-    const sessions = data || [];
-    for (const session of sessions) {
-        const { count: itemCount } = await supabase
-            .from("stock_opname_items")
-            .select("*", { count: "exact", head: true })
-            .eq("session_id", session.id);
+    // Get item counts in parallel to avoid N+1 sequential round-trips
+    const sessions = (data as StockOpnameSession[]) || [];
+    await Promise.all(
+        sessions.map(async (session) => {
+            const [{ count: itemCount }, { count: countedCount }] = await Promise.all([
+                supabase
+                    .from("stock_opname_items")
+                    .select("*", { count: "exact", head: true })
+                    .eq("session_id", session.id),
+                supabase
+                    .from("stock_opname_items")
+                    .select("*", { count: "exact", head: true })
+                    .eq("session_id", session.id)
+                    .not("physical_quantity", "is", null),
+            ]);
 
-        const { count: countedCount } = await supabase
-            .from("stock_opname_items")
-            .select("*", { count: "exact", head: true })
-            .eq("session_id", session.id)
-            .not("physical_quantity", "is", null);
+            session.item_count = itemCount || 0;
+            session.counted_count = countedCount || 0;
+        })
+    );
 
-        (session as StockOpnameSession).item_count = itemCount || 0;
-        (session as StockOpnameSession).counted_count = countedCount || 0;
-    }
-
-    return sessions as StockOpnameSession[];
+    return sessions;
 }
 
 // Get session items (excluding inactive items)
@@ -249,15 +252,17 @@ export async function completeStockOpname(sessionId: string): Promise<ActionResu
             return { success: false, error: "No items have been counted" };
         }
 
-        // Adjust stock for items with differences
-        for (const item of items) {
-            if (item.difference !== 0 && item.physical_quantity !== null) {
-                await supabase
-                    .from("atk_items")
-                    .update({ stock_quantity: item.physical_quantity })
-                    .eq("id", item.item_id);
-            }
-        }
+        // Adjust stock for items with differences in parallel
+        await Promise.all(
+            items
+                .filter((item) => item.difference !== 0 && item.physical_quantity !== null)
+                .map((item) =>
+                    supabase
+                        .from("atk_items")
+                        .update({ stock_quantity: item.physical_quantity })
+                        .eq("id", item.item_id)
+                )
+        );
 
         // Mark session as completed
         const { error } = await supabase
