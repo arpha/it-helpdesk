@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useDataTable } from "@/hooks/use-data-table";
-import { useAssets, Asset } from "@/hooks/api/use-assets";
+import { useAssets, useAllAssetsSummary, Asset } from "@/hooks/api/use-assets";
 import { useAllAssetCategories } from "@/hooks/api/use-asset-categories";
 import { useLocations } from "@/hooks/api/use-locations";
 import { useAllUsers } from "@/hooks/api/use-all-users";
@@ -64,10 +64,13 @@ import {
     ChevronsUpDown,
     QrCode,
     Printer,
+    Link2,
+    Unlink,
+    CornerDownRight,
 } from "lucide-react";
 import * as XLSX from "xlsx";
 import { toast } from "sonner";
-import { createAsset, updateAsset, deleteAsset, uploadAssetImage, generateAssetCode, updateBarcodeStatus, getAssetsByIds, getAllAssetIds, getAllAssetsForExport } from "../actions";
+import { createAsset, updateAsset, deleteAsset, uploadAssetImage, generateAssetCode, updateBarcodeStatus, setAssetParent, getAssetsByIds, getAllAssetIds, getAllAssetsForExport } from "../actions";
 
 const statusLabels: Record<string, string> = {
     active: "Active",
@@ -129,6 +132,7 @@ export default function AssetsClient() {
     const [statusFilter, setStatusFilter] = useState<string>("all");
     const [categoryFilter, setCategoryFilter] = useState<string>("all");
     const [barcodeFilter, setBarcodeFilter] = useState<string>("all");
+    const [relationFilter, setRelationFilter] = useState<"all" | "parents" | "peripherals">("all");
 
     const { data: assetsData, isLoading } = useAssets({
         page,
@@ -136,8 +140,10 @@ export default function AssetsClient() {
         search,
         status: statusFilter,
         categoryId: categoryFilter,
-        barcodeStatus: barcodeFilter
+        barcodeStatus: barcodeFilter,
+        relationFilter,
     });
+    const { data: allAssetsSummary } = useAllAssetsSummary();
     const { data: categories } = useAllAssetCategories();
     const { data: locations } = useLocations();
     const { data: users } = useAllUsers();
@@ -168,9 +174,16 @@ export default function AssetsClient() {
     const [formOwnershipStatus, setFormOwnershipStatus] = useState("purchase");
     const [formLocationId, setFormLocationId] = useState("");
     const [formAssignedTo, setFormAssignedTo] = useState("");
+    const [formParentAssetId, setFormParentAssetId] = useState("");
+    const [formConnectionNote, setFormConnectionNote] = useState("");
+    const [formSyncPeripheralsLocation, setFormSyncPeripheralsLocation] = useState(true);
     const [userPopoverOpen, setUserPopoverOpen] = useState(false);
     const [locationPopoverOpen, setLocationPopoverOpen] = useState(false);
     const [categoryPopoverOpen, setCategoryPopoverOpen] = useState(false);
+    const [parentAssetPopoverOpen, setParentAssetPopoverOpen] = useState(false);
+    const [attachPeripheralPopoverOpen, setAttachPeripheralPopoverOpen] = useState(false);
+    const [attachPeripheralId, setAttachPeripheralId] = useState("");
+    const [attachConnectionNote, setAttachConnectionNote] = useState("");
     const [formNotes, setFormNotes] = useState("");
     const [formSpecifications, setFormSpecifications] = useState<Record<string, string>>({});
     const [formImageFile, setFormImageFile] = useState<File | null>(null);
@@ -194,6 +207,9 @@ export default function AssetsClient() {
         setFormOwnershipStatus("purchase");
         setFormLocationId("");
         setFormAssignedTo("");
+        setFormParentAssetId("");
+        setFormConnectionNote("");
+        setFormSyncPeripheralsLocation(true);
         setFormNotes("");
         setFormSpecifications({});
         setFormImageFile(null);
@@ -231,6 +247,9 @@ export default function AssetsClient() {
         setFormOwnershipStatus(asset.ownership_status || "purchase");
         setFormLocationId(asset.location_id || "");
         setFormAssignedTo(asset.assigned_to || "");
+        setFormParentAssetId(asset.parent_asset_id || "");
+        setFormConnectionNote(asset.connection_note || "");
+        setFormSyncPeripheralsLocation(true);
         setFormNotes(asset.notes || "");
         setFormSpecifications(asset.specifications || {});
         setFormImageFile(null);
@@ -293,6 +312,8 @@ export default function AssetsClient() {
                 ownership_status: formOwnershipStatus,
                 location_id: formLocationId || undefined,
                 assigned_to: formAssignedTo || undefined,
+                parent_asset_id: formParentAssetId || null,
+                connection_note: formConnectionNote || null,
                 image_url: imageUrl || undefined,
                 notes: formNotes || undefined,
                 specifications: formSpecifications,
@@ -303,6 +324,7 @@ export default function AssetsClient() {
             if (result.success) {
                 setMessage({ type: "success", text: "Asset created!" });
                 queryClient.invalidateQueries({ queryKey: ["assets"] });
+                queryClient.invalidateQueries({ queryKey: ["assets-summary"] });
                 setTimeout(() => setIsAddOpen(false), 1000);
             } else {
                 setMessage({ type: "error", text: result.error || "Failed" });
@@ -346,6 +368,11 @@ export default function AssetsClient() {
                 ownership_status: formOwnershipStatus,
                 location_id: formLocationId || undefined,
                 assigned_to: formAssignedTo || undefined,
+                parent_asset_id: formParentAssetId || null,
+                connection_note: formConnectionNote || null,
+                sync_peripherals_location:
+                    Boolean(selectedAsset.peripherals && selectedAsset.peripherals.length > 0) &&
+                    formSyncPeripheralsLocation,
                 image_url: imageUrl || undefined,
                 notes: formNotes || undefined,
                 specifications: formSpecifications,
@@ -356,6 +383,7 @@ export default function AssetsClient() {
             if (result.success) {
                 setMessage({ type: "success", text: "Asset updated!" });
                 queryClient.invalidateQueries({ queryKey: ["assets"] });
+                queryClient.invalidateQueries({ queryKey: ["assets-summary"] });
                 setTimeout(() => setIsEditOpen(false), 1000);
             } else {
                 setMessage({ type: "error", text: result.error || "Failed" });
@@ -381,6 +409,75 @@ export default function AssetsClient() {
                 queryClient.invalidateQueries({ queryKey: ["assets"] });
             }
         });
+    };
+
+    const handleAttachPeripheralToSelected = () => {
+        if (!selectedAsset || !attachPeripheralId) return;
+        startTransition(async () => {
+            const res = await setAssetParent(
+                attachPeripheralId,
+                selectedAsset.id,
+                attachConnectionNote || null,
+                true
+            );
+            if (res.success) {
+                toast.success("Peripheral berhasil dihubungkan ke aset ini");
+                const attachedSummary = allAssetsSummary?.find((a) => a.id === attachPeripheralId);
+                if (attachedSummary) {
+                    setSelectedAsset((prev) =>
+                        prev
+                            ? {
+                                  ...prev,
+                                  peripherals: [
+                                      ...(prev.peripherals || []),
+                                      {
+                                          ...attachedSummary,
+                                          connection_note: attachConnectionNote || null,
+                                          parent_asset_id: prev.id,
+                                      },
+                                  ],
+                              }
+                            : prev
+                    );
+                }
+                setAttachPeripheralId("");
+                setAttachConnectionNote("");
+                queryClient.invalidateQueries({ queryKey: ["assets"] });
+                queryClient.invalidateQueries({ queryKey: ["assets-summary"] });
+            } else {
+                toast.error(res.error || "Gagal menghubungkan peripheral");
+            }
+        });
+    };
+
+    const handleDetachPeripheral = (peripheralId: string) => {
+        startTransition(async () => {
+            const res = await setAssetParent(peripheralId, null, null, false);
+            if (res.success) {
+                toast.success("Tautan peripheral dilepas");
+                setSelectedAsset((prev) =>
+                    prev
+                        ? {
+                              ...prev,
+                              peripherals: (prev.peripherals || []).filter((p) => p.id !== peripheralId),
+                          }
+                        : prev
+                );
+                queryClient.invalidateQueries({ queryKey: ["assets"] });
+                queryClient.invalidateQueries({ queryKey: ["assets-summary"] });
+            } else {
+                toast.error(res.error || "Gagal melepas peripheral");
+            }
+        });
+    };
+
+    const handleInspectRelatedAsset = (assetId: string) => {
+        const foundInPage = assetsData?.data?.find((a) => a.id === assetId);
+        if (foundInPage) {
+            setSelectedAsset(foundInPage);
+            return;
+        }
+        toast.info("Gunakan pencarian kode aset untuk melihat detail lengkap aset tersebut.");
     };
 
     const handleExportExcel = async () => {
@@ -413,6 +510,10 @@ export default function AssetsClient() {
                     "Barcode Status": barcodeStatusLabels[asset.barcode_status] || asset.barcode_status || "-",
                     Location: asset.locations?.name || "-",
                     "Assigned To": asset.profiles?.full_name || "-",
+                    "Aset Induk": asset.parent_asset
+                        ? `${asset.parent_asset.name} (${asset.parent_asset.asset_code})`
+                        : "-",
+                    "Catatan Koneksi": asset.connection_note || "-",
                     "Purchase Date": asset.purchase_date || "-",
                     "Refresh Cycle Years": asset.useful_life_years ?? 5,
                     "Years Remaining": yearsRemaining.toFixed(1),
@@ -435,6 +536,8 @@ export default function AssetsClient() {
                 { wch: 16 }, // Barcode Status
                 { wch: 25 }, // Location
                 { wch: 25 }, // Assigned To
+                { wch: 32 }, // Aset Induk
+                { wch: 18 }, // Catatan Koneksi
                 { wch: 15 }, // Purchase Date
                 { wch: 20 }, // Refresh Cycle Years
                 { wch: 18 }, // Years Remaining
@@ -666,8 +769,24 @@ export default function AssetsClient() {
                         </AvatarFallback>
                     </Avatar>
                     <div>
-                        <p className="font-medium">{asset.name}</p>
+                        <div className="flex items-center gap-2 flex-wrap">
+                            <p className="font-medium">{asset.name}</p>
+                            {asset.peripherals && asset.peripherals.length > 0 && (
+                                <Badge variant="secondary" className="text-[10px] px-1.5 py-0 gap-1">
+                                    <Link2 className="h-3 w-3" />
+                                    {asset.peripherals.length} Peripheral
+                                </Badge>
+                            )}
+                        </div>
                         <p className="text-xs text-muted-foreground">{asset.asset_code}</p>
+                        {asset.parent_asset && (
+                            <p className="text-[11px] text-blue-600 dark:text-blue-400 flex items-center gap-1 mt-0.5">
+                                <CornerDownRight className="h-3 w-3 shrink-0" />
+                                <span className="truncate max-w-[240px]">
+                                    {asset.parent_asset.name} ({asset.parent_asset.asset_code})
+                                </span>
+                            </p>
+                        )}
                     </div>
                 </div>
             ),
@@ -813,6 +932,20 @@ export default function AssetsClient() {
                         <SelectItem value="not_printed">Belum Dicetak</SelectItem>
                         <SelectItem value="printed">Sudah Dicetak</SelectItem>
                         <SelectItem value="installed">Terpasang</SelectItem>
+                    </SelectContent>
+                </Select>
+
+                <Select
+                    value={relationFilter}
+                    onValueChange={(val) => setRelationFilter(val as "all" | "parents" | "peripherals")}
+                >
+                    <SelectTrigger className="w-36 sm:w-44">
+                        <SelectValue placeholder="Relasi Aset" />
+                    </SelectTrigger>
+                    <SelectContent>
+                        <SelectItem value="all">Semua Relasi</SelectItem>
+                        <SelectItem value="parents">Induk / Mandiri</SelectItem>
+                        <SelectItem value="peripherals">Peripheral Terhubung</SelectItem>
                     </SelectContent>
                 </Select>
             </div>
@@ -1019,6 +1152,189 @@ export default function AssetsClient() {
                                 <div className="border-t pt-4">
                                     <span className="text-muted-foreground text-sm font-semibold">Notes / Catatan</span>
                                     <p className="mt-1 text-sm bg-muted/40 p-2.5 rounded border">{selectedAsset.notes}</p>
+                                </div>
+                            )}
+
+                            {/* Parent Asset Link (if this asset is a peripheral) */}
+                            {selectedAsset.parent_asset && (
+                                <div className="border-t pt-4">
+                                    <h4 className="font-semibold mb-2 text-sm flex items-center gap-1.5">
+                                        <Link2 className="h-4 w-4 text-blue-500" />
+                                        Terhubung ke Aset Induk
+                                    </h4>
+                                    <div className="flex items-center justify-between gap-2 p-3 rounded-lg border bg-blue-500/5 border-blue-500/20">
+                                        <button
+                                            type="button"
+                                            onClick={() => handleInspectRelatedAsset(selectedAsset.parent_asset!.id)}
+                                            className="text-left hover:underline"
+                                        >
+                                            <p className="font-medium text-sm">{selectedAsset.parent_asset.name}</p>
+                                            <p className="text-xs text-muted-foreground">
+                                                {selectedAsset.parent_asset.asset_code}
+                                                {selectedAsset.connection_note ? ` • ${selectedAsset.connection_note}` : ""}
+                                            </p>
+                                        </button>
+                                        <Button
+                                            variant="ghost"
+                                            size="sm"
+                                            disabled={isPending}
+                                            onClick={() => handleDetachPeripheral(selectedAsset.id)}
+                                            title="Lepas tautan dari induk"
+                                        >
+                                            <Unlink className="h-4 w-4 text-muted-foreground" />
+                                        </Button>
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* Connected Peripherals (if this asset is a CPU/host or standalone) */}
+                            {!selectedAsset.parent_asset && (
+                                <div className="border-t pt-4 space-y-3">
+                                    <div className="flex items-center justify-between">
+                                        <h4 className="font-semibold text-sm flex items-center gap-1.5">
+                                            <Link2 className="h-4 w-4 text-primary" />
+                                            Peripheral Terhubung ({selectedAsset.peripherals?.length || 0})
+                                        </h4>
+                                    </div>
+
+                                    {selectedAsset.peripherals && selectedAsset.peripherals.length > 0 ? (
+                                        <div className="space-y-2">
+                                            {selectedAsset.peripherals.map((peri) => (
+                                                <div
+                                                    key={peri.id}
+                                                    className="flex items-center justify-between gap-2 p-2.5 rounded-lg border bg-muted/30"
+                                                >
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleInspectRelatedAsset(peri.id)}
+                                                        className="text-left min-w-0 flex-1 hover:underline"
+                                                    >
+                                                        <p className="font-medium text-sm truncate">{peri.name}</p>
+                                                        <p className="text-xs text-muted-foreground">
+                                                            {peri.asset_code}
+                                                            {peri.asset_categories?.name ? ` • ${peri.asset_categories.name}` : ""}
+                                                            {peri.connection_note ? ` • ${peri.connection_note}` : ""}
+                                                        </p>
+                                                    </button>
+                                                    <div className="flex items-center gap-1.5 shrink-0">
+                                                        {peri.status && (
+                                                            <Badge className={statusColors[peri.status] || ""}>
+                                                                {statusLabels[peri.status] || peri.status}
+                                                            </Badge>
+                                                        )}
+                                                        <Button
+                                                            variant="ghost"
+                                                            size="icon"
+                                                            className="h-7 w-7"
+                                                            disabled={isPending}
+                                                            onClick={() => handleDetachPeripheral(peri.id)}
+                                                            title="Lepas tautan peripheral"
+                                                        >
+                                                            <Unlink className="h-3.5 w-3.5 text-muted-foreground" />
+                                                        </Button>
+                                                    </div>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    ) : (
+                                        <p className="text-xs text-muted-foreground">
+                                            Belum ada peripheral (Monitor, Printer, UPS, dll.) yang terhubung ke aset ini.
+                                        </p>
+                                    )}
+
+                                    {/* Quick attach peripheral */}
+                                    <div className="pt-2 border-t space-y-2">
+                                        <Label className="text-xs text-muted-foreground">
+                                            Hubungkan Peripheral ke Aset Ini
+                                        </Label>
+                                        <div className="flex flex-col sm:flex-row gap-2">
+                                            <Popover
+                                                open={attachPeripheralPopoverOpen}
+                                                onOpenChange={setAttachPeripheralPopoverOpen}
+                                            >
+                                                <PopoverTrigger asChild>
+                                                    <Button
+                                                        variant="outline"
+                                                        role="combobox"
+                                                        size="sm"
+                                                        className="flex-1 justify-between font-normal"
+                                                    >
+                                                        <span className="truncate">
+                                                            {attachPeripheralId
+                                                                ? (() => {
+                                                                      const found = allAssetsSummary?.find(
+                                                                          (a) => a.id === attachPeripheralId
+                                                                      );
+                                                                      return found
+                                                                          ? `${found.name} (${found.asset_code})`
+                                                                          : "Peripheral dipilih";
+                                                                  })()
+                                                                : "Pilih peripheral..."}
+                                                        </span>
+                                                        <ChevronsUpDown className="ml-2 h-3.5 w-3.5 shrink-0 opacity-50" />
+                                                    </Button>
+                                                </PopoverTrigger>
+                                                <PopoverContent className="w-72 p-0" align="start">
+                                                    <Command>
+                                                        <CommandInput placeholder="Cari nama/kode aset..." />
+                                                        <CommandList className="max-h-48 overflow-y-auto touch-pan-y overscroll-contain">
+                                                            <CommandEmpty>Aset tidak ditemukan.</CommandEmpty>
+                                                            <CommandGroup>
+                                                                {allAssetsSummary
+                                                                    ?.filter(
+                                                                        (a) =>
+                                                                            a.id !== selectedAsset.id &&
+                                                                            a.parent_asset_id !== selectedAsset.id
+                                                                    )
+                                                                    .map((cand) => (
+                                                                        <CommandItem
+                                                                            key={cand.id}
+                                                                            value={`${cand.name} ${cand.asset_code} ${cand.locations?.name || ""}`}
+                                                                            onSelect={() => {
+                                                                                setAttachPeripheralId(cand.id);
+                                                                                setAttachPeripheralPopoverOpen(false);
+                                                                            }}
+                                                                        >
+                                                                            <Check
+                                                                                className={`mr-2 h-3.5 w-3.5 ${
+                                                                                    attachPeripheralId === cand.id
+                                                                                        ? "opacity-100"
+                                                                                        : "opacity-0"
+                                                                                }`}
+                                                                            />
+                                                                            <div className="min-w-0">
+                                                                                <p className="text-xs font-medium truncate">
+                                                                                    {cand.name}
+                                                                                </p>
+                                                                                <p className="text-[11px] text-muted-foreground">
+                                                                                    {cand.asset_code}
+                                                                                    {cand.locations?.name ? ` • ${cand.locations.name}` : ""}
+                                                                                </p>
+                                                                            </div>
+                                                                        </CommandItem>
+                                                                    ))}
+                                                            </CommandGroup>
+                                                        </CommandList>
+                                                    </Command>
+                                                </PopoverContent>
+                                            </Popover>
+                                            <Input
+                                                placeholder="Port/Catatan (mis. HDMI)"
+                                                value={attachConnectionNote}
+                                                onChange={(e) => setAttachConnectionNote(e.target.value)}
+                                                className="h-8 sm:w-36 text-xs"
+                                            />
+                                            <Button
+                                                size="sm"
+                                                disabled={!attachPeripheralId || isPending}
+                                                onClick={handleAttachPeripheralToSelected}
+                                                className="h-8"
+                                            >
+                                                <Plus className="h-3.5 w-3.5 mr-1" />
+                                                Hubungkan
+                                            </Button>
+                                        </div>
+                                    </div>
                                 </div>
                             )}
                         </div>
@@ -1386,6 +1702,127 @@ export default function AssetsClient() {
                                 </Popover>
                             </div>
                         </div>
+
+                        {/* Row 5: Parent Asset (CPU / Komputer Induk) + Connection Note */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                            <div className="space-y-2">
+                                <Label>Terhubung ke Aset Induk (Opsional)</Label>
+                                <Popover open={parentAssetPopoverOpen} onOpenChange={setParentAssetPopoverOpen}>
+                                    <PopoverTrigger asChild>
+                                        <Button
+                                            variant="outline"
+                                            role="combobox"
+                                            aria-expanded={parentAssetPopoverOpen}
+                                            className="w-full justify-between font-normal"
+                                        >
+                                            <span className="truncate">
+                                                {formParentAssetId
+                                                    ? (() => {
+                                                          const parent = allAssetsSummary?.find(
+                                                              (a) => a.id === formParentAssetId
+                                                          );
+                                                          return parent
+                                                              ? `${parent.name} (${parent.asset_code})`
+                                                              : selectedAsset?.parent_asset
+                                                                ? `${selectedAsset.parent_asset.name} (${selectedAsset.parent_asset.asset_code})`
+                                                                : "Aset induk dipilih";
+                                                      })()
+                                                    : "Tidak ada (Aset Induk / Mandiri)"}
+                                            </span>
+                                            <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+                                        </Button>
+                                    </PopoverTrigger>
+                                    <PopoverContent className="w-80 p-0" align="start">
+                                        <Command>
+                                            <CommandInput placeholder="Cari CPU / Komputer induk..." />
+                                            <CommandList className="max-h-52 overflow-y-auto touch-pan-y overscroll-contain">
+                                                <CommandEmpty>Aset tidak ditemukan.</CommandEmpty>
+                                                <CommandGroup>
+                                                    <CommandItem
+                                                        value="__none__"
+                                                        onSelect={() => {
+                                                            setFormParentAssetId("");
+                                                            setFormConnectionNote("");
+                                                            setParentAssetPopoverOpen(false);
+                                                        }}
+                                                    >
+                                                        <Check
+                                                            className={`mr-2 h-4 w-4 ${
+                                                                formParentAssetId === "" ? "opacity-100" : "opacity-0"
+                                                            }`}
+                                                        />
+                                                        Tidak ada (Aset Induk / Mandiri)
+                                                    </CommandItem>
+                                                    {allAssetsSummary
+                                                        ?.filter((a) => !isEditOpen || a.id !== selectedAsset?.id)
+                                                        .slice()
+                                                        .sort((a, b) => {
+                                                            const aSameLoc = formLocationId && a.location_id === formLocationId ? 0 : 1;
+                                                            const bSameLoc = formLocationId && b.location_id === formLocationId ? 0 : 1;
+                                                            return aSameLoc - bSameLoc;
+                                                        })
+                                                        .map((cand) => (
+                                                            <CommandItem
+                                                                key={cand.id}
+                                                                value={`${cand.name} ${cand.asset_code} ${cand.locations?.name || ""}`}
+                                                                onSelect={() => {
+                                                                    setFormParentAssetId(cand.id);
+                                                                    if (cand.location_id && !formLocationId) {
+                                                                        setFormLocationId(cand.location_id);
+                                                                    }
+                                                                    if (cand.assigned_to && !formAssignedTo) {
+                                                                        setFormAssignedTo(cand.assigned_to);
+                                                                    }
+                                                                    setParentAssetPopoverOpen(false);
+                                                                }}
+                                                            >
+                                                                <Check
+                                                                    className={`mr-2 h-4 w-4 ${
+                                                                        formParentAssetId === cand.id
+                                                                            ? "opacity-100"
+                                                                            : "opacity-0"
+                                                                    }`}
+                                                                />
+                                                                <div className="min-w-0">
+                                                                    <p className="text-sm truncate">{cand.name}</p>
+                                                                    <p className="text-xs text-muted-foreground">
+                                                                        {cand.asset_code}
+                                                                        {cand.locations?.name ? ` • ${cand.locations.name}` : ""}
+                                                                    </p>
+                                                                </div>
+                                                            </CommandItem>
+                                                        ))}
+                                                </CommandGroup>
+                                            </CommandList>
+                                        </Command>
+                                    </PopoverContent>
+                                </Popover>
+                            </div>
+                            <div className="space-y-2">
+                                <Label>Catatan Koneksi / Port</Label>
+                                <Input
+                                    value={formConnectionNote}
+                                    onChange={(e) => setFormConnectionNote(e.target.value)}
+                                    placeholder="Contoh: HDMI 1, USB, Display Utama"
+                                    disabled={!formParentAssetId}
+                                />
+                            </div>
+                        </div>
+
+                        {isEditOpen && selectedAsset?.peripherals && selectedAsset.peripherals.length > 0 && (
+                            <div className="flex items-center space-x-2 rounded-md border p-3 bg-muted/30">
+                                <input
+                                    id="sync-peripherals-loc"
+                                    type="checkbox"
+                                    checked={formSyncPeripheralsLocation}
+                                    onChange={(e) => setFormSyncPeripheralsLocation(e.target.checked)}
+                                    className="h-4 w-4 rounded border-gray-300"
+                                />
+                                <Label htmlFor="sync-peripherals-loc" className="text-xs font-normal cursor-pointer">
+                                    Ikut perbarui lokasi {selectedAsset.peripherals.length} peripheral yang terhubung dengan aset ini
+                                </Label>
+                            </div>
+                        )}
 
                         <div className="space-y-2">
                             <Label>Image</Label>

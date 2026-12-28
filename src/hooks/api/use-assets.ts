@@ -3,6 +3,23 @@
 import { useQuery } from "@tanstack/react-query";
 import { createClient } from "@/lib/supabase/client";
 
+export type AssetRelationSummary = {
+    id: string;
+    asset_code: string;
+    name: string;
+    status?: string;
+    connection_note?: string | null;
+    parent_asset_id?: string | null;
+    location_id?: string | null;
+    assigned_to?: string | null;
+    locations?: {
+        name: string;
+    } | null;
+    asset_categories?: {
+        name: string;
+    } | null;
+};
+
 export type Asset = {
     id: string;
     asset_code: string;
@@ -17,6 +34,8 @@ export type Asset = {
     location: string | null;
     location_id: string | null;
     assigned_to: string | null;
+    parent_asset_id: string | null;
+    connection_note: string | null;
     image_url: string | null;
     qr_code_url: string | null;
     notes: string | null;
@@ -37,6 +56,8 @@ export type Asset = {
         full_name: string | null;
         username: string | null;
     } | null;
+    parent_asset?: AssetRelationSummary | null;
+    peripherals?: AssetRelationSummary[];
 };
 
 type UseAssetsParams = {
@@ -46,6 +67,7 @@ type UseAssetsParams = {
     status?: string;
     categoryId?: string;
     barcodeStatus?: string;
+    relationFilter?: "all" | "parents" | "peripherals";
     excludeStatuses?: string[];
 };
 
@@ -57,7 +79,7 @@ type AssetsResult = {
 
 async function fetchAssets(params: UseAssetsParams): Promise<AssetsResult> {
     const supabase = createClient();
-    const { page, limit, search, status, categoryId, barcodeStatus, excludeStatuses } = params;
+    const { page, limit, search, status, categoryId, barcodeStatus, relationFilter, excludeStatuses } = params;
     const from = (page - 1) * limit;
     const to = from + limit - 1;
 
@@ -115,6 +137,12 @@ async function fetchAssets(params: UseAssetsParams): Promise<AssetsResult> {
         query = query.eq("barcode_status", barcodeStatus);
     }
 
+    if (relationFilter === "parents") {
+        query = query.is("parent_asset_id", null);
+    } else if (relationFilter === "peripherals") {
+        query = query.not("parent_asset_id", "is", null);
+    }
+
     const { data, count, error } = await query
         .order("created_at", { ascending: false })
         .range(from, to);
@@ -123,8 +151,53 @@ async function fetchAssets(params: UseAssetsParams): Promise<AssetsResult> {
         throw new Error(error.message);
     }
 
+    const rows = (data as unknown as Asset[]) || [];
+
+    if (rows.length > 0) {
+        const assetIds = rows.map((r) => r.id);
+        const parentIds = Array.from(
+            new Set(rows.map((r) => r.parent_asset_id).filter((id): id is string => Boolean(id)))
+        );
+
+        const [parentsRes, peripheralsRes] = await Promise.all([
+            parentIds.length > 0
+                ? supabase
+                    .from("assets")
+                    .select("id, asset_code, name, status, location_id, assigned_to, locations(name), asset_categories(name)")
+                    .in("id", parentIds)
+                : Promise.resolve({ data: [], error: null }),
+            supabase
+                .from("assets")
+                .select("id, asset_code, name, status, connection_note, parent_asset_id, locations(name), asset_categories(name)")
+                .in("parent_asset_id", assetIds)
+                .order("name", { ascending: true }),
+        ]);
+
+        const parentMap = new Map<string, AssetRelationSummary>();
+        if (!parentsRes.error && parentsRes.data) {
+            for (const p of parentsRes.data as unknown as AssetRelationSummary[]) {
+                parentMap.set(p.id, p);
+            }
+        }
+
+        const peripheralsMap = new Map<string, AssetRelationSummary[]>();
+        if (!peripheralsRes.error && peripheralsRes.data) {
+            for (const child of peripheralsRes.data as unknown as AssetRelationSummary[]) {
+                if (!child.parent_asset_id) continue;
+                const list = peripheralsMap.get(child.parent_asset_id) || [];
+                list.push(child);
+                peripheralsMap.set(child.parent_asset_id, list);
+            }
+        }
+
+        for (const row of rows) {
+            row.parent_asset = row.parent_asset_id ? parentMap.get(row.parent_asset_id) || null : null;
+            row.peripherals = peripheralsMap.get(row.id) || [];
+        }
+    }
+
     return {
-        data: (data as unknown as Asset[]) || [],
+        data: rows,
         totalItems: count || 0,
         totalPages: Math.ceil((count || 0) / limit),
     };
@@ -132,7 +205,26 @@ async function fetchAssets(params: UseAssetsParams): Promise<AssetsResult> {
 
 export function useAssets(params: UseAssetsParams) {
     return useQuery({
-        queryKey: ["assets", params.page, params.limit, params.search, params.status, params.categoryId, params.barcodeStatus, params.excludeStatuses],
+        queryKey: ["assets", params.page, params.limit, params.search, params.status, params.categoryId, params.barcodeStatus, params.relationFilter, params.excludeStatuses],
         queryFn: () => fetchAssets(params),
+    });
+}
+
+export function useAllAssetsSummary() {
+    return useQuery({
+        queryKey: ["assets-summary"],
+        queryFn: async () => {
+            const supabase = createClient();
+            const { data, error } = await supabase
+                .from("assets")
+                .select("id, asset_code, name, status, parent_asset_id, location_id, assigned_to, locations(name), asset_categories(name)")
+                .not("status", "in", "(damage,disposed)")
+                .order("name", { ascending: true });
+
+            if (error) {
+                throw new Error(error.message);
+            }
+            return (data as unknown as AssetRelationSummary[]) || [];
+        },
     });
 }

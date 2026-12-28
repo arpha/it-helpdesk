@@ -16,6 +16,8 @@ type CreateAssetInput = {
     ownership_status?: string;
     location_id?: string;
     assigned_to?: string;
+    parent_asset_id?: string | null;
+    connection_note?: string | null;
     image_url?: string;
     notes?: string;
     specifications?: Record<string, string>;
@@ -25,7 +27,38 @@ type CreateAssetInput = {
 
 type UpdateAssetInput = CreateAssetInput & {
     id: string;
+    sync_peripherals_location?: boolean;
 };
+
+async function validateParentAsset(
+    supabase: ReturnType<typeof createAdminClient>,
+    assetId: string,
+    parentAssetId: string
+): Promise<string | null> {
+    if (assetId === parentAssetId) {
+        return "Aset tidak dapat terhubung ke dirinya sendiri.";
+    }
+
+    let currentId: string | null = parentAssetId;
+    const visited = new Set<string>([assetId]);
+
+    for (let depth = 0; depth < 10 && currentId; depth++) {
+        if (visited.has(currentId)) {
+            return "Relasi melingkar tidak diperbolehkan (aset induk tidak boleh menjadi bawahan dari peripheral ini).";
+        }
+        visited.add(currentId);
+
+        const { data }: { data: { parent_asset_id: string | null } | null } = await supabase
+            .from("assets")
+            .select("parent_asset_id")
+            .eq("id", currentId)
+            .single();
+
+        currentId = data?.parent_asset_id || null;
+    }
+
+    return null;
+}
 
 type ActionResult = {
     success: boolean;
@@ -58,6 +91,8 @@ export async function createAsset(input: CreateAssetInput): Promise<ActionResult
                 ownership_status: input.ownership_status || "purchase",
                 location_id: input.location_id || null,
                 assigned_to: input.assigned_to || null,
+                parent_asset_id: input.parent_asset_id || null,
+                connection_note: input.connection_note || null,
                 image_url: input.image_url || null,
                 notes: input.notes || null,
                 specifications: input.specifications || {},
@@ -86,6 +121,17 @@ export async function updateAsset(input: UpdateAssetInput): Promise<ActionResult
     try {
         const supabase = createAdminClient();
 
+        if (input.parent_asset_id) {
+            const validationError = await validateParentAsset(
+                supabase,
+                input.id,
+                input.parent_asset_id
+            );
+            if (validationError) {
+                return { success: false, error: validationError };
+            }
+        }
+
         const { error } = await supabase
             .from("assets")
             .update({
@@ -100,6 +146,8 @@ export async function updateAsset(input: UpdateAssetInput): Promise<ActionResult
                 ownership_status: input.ownership_status || "purchase",
                 location_id: input.location_id || null,
                 assigned_to: input.assigned_to || null,
+                parent_asset_id: input.parent_asset_id || null,
+                connection_note: input.connection_note || null,
                 image_url: input.image_url || null,
                 notes: input.notes || null,
                 specifications: input.specifications || {},
@@ -112,7 +160,77 @@ export async function updateAsset(input: UpdateAssetInput): Promise<ActionResult
             return { success: false, error: error.message };
         }
 
+        if (input.sync_peripherals_location) {
+            await supabase
+                .from("assets")
+                .update({ location_id: input.location_id || null })
+                .eq("parent_asset_id", input.id);
+        }
+
         revalidatePath("/assets");
+        revalidatePath(`/public/assets/${input.id}`);
+        return { success: true };
+    } catch (error) {
+        return {
+            success: false,
+            error: error instanceof Error ? error.message : "Unknown error",
+        };
+    }
+}
+
+export async function setAssetParent(
+    assetId: string,
+    parentAssetId: string | null,
+    connectionNote?: string | null,
+    syncLocationWithParent: boolean = false
+): Promise<ActionResult> {
+    try {
+        const supabase = createAdminClient();
+        const authClient = await createClient();
+        const { data: { user } } = await authClient.auth.getUser();
+
+        if (!user) {
+            return { success: false, error: "Not authenticated" };
+        }
+
+        if (parentAssetId) {
+            const validationError = await validateParentAsset(supabase, assetId, parentAssetId);
+            if (validationError) {
+                return { success: false, error: validationError };
+            }
+        }
+
+        const updatePayload: Record<string, string | null> = {
+            parent_asset_id: parentAssetId || null,
+            connection_note: parentAssetId ? (connectionNote || null) : null,
+        };
+
+        if (parentAssetId && syncLocationWithParent) {
+            const { data: parentAsset } = await supabase
+                .from("assets")
+                .select("location_id")
+                .eq("id", parentAssetId)
+                .single();
+
+            if (parentAsset?.location_id) {
+                updatePayload.location_id = parentAsset.location_id;
+            }
+        }
+
+        const { error } = await supabase
+            .from("assets")
+            .update(updatePayload)
+            .eq("id", assetId);
+
+        if (error) {
+            return { success: false, error: error.message };
+        }
+
+        revalidatePath("/assets");
+        revalidatePath(`/public/assets/${assetId}`);
+        if (parentAssetId) {
+            revalidatePath(`/public/assets/${parentAssetId}`);
+        }
         return { success: true };
     } catch (error) {
         return {
@@ -438,6 +556,8 @@ export async function getAllAssetsForExport(filters: {
         status,
         ownership_status,
         barcode_status,
+        parent_asset_id,
+        connection_note,
         asset_categories(name),
         locations(name),
         profiles:assigned_to(id, full_name, username)
@@ -500,5 +620,23 @@ export async function getAllAssetsForExport(filters: {
         }
     }
 
-    return allAssets;
+    const parentIds = Array.from(
+        new Set(allAssets.map((a) => a.parent_asset_id).filter(Boolean))
+    ) as string[];
+    const parentMap = new Map<string, { asset_code: string; name: string }>();
+
+    if (parentIds.length > 0) {
+        const { data: parents } = await supabase
+            .from("assets")
+            .select("id, asset_code, name")
+            .in("id", parentIds);
+        for (const p of parents || []) {
+            parentMap.set(p.id, { asset_code: p.asset_code, name: p.name });
+        }
+    }
+
+    return allAssets.map((a) => ({
+        ...a,
+        parent_asset: a.parent_asset_id ? parentMap.get(a.parent_asset_id) || null : null,
+    }));
 }

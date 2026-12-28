@@ -2,8 +2,9 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { notFound } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Monitor, MapPin, User, Calendar, Tag, Info, Wrench } from "lucide-react";
+import { Monitor, MapPin, User, Calendar, Tag, Info, Wrench, Link2 } from "lucide-react";
 import Image from "next/image";
+import Link from "next/link";
 
 const statusLabels: Record<string, string> = {
     active: "Active",
@@ -50,24 +51,35 @@ export default async function PublicAssetPage({ params }: PageProps) {
         notFound();
     }
 
-    // Fetch maintenance history
-    const { data: maintenanceHistory, error: maintenanceError } = await supabase
-        .from("asset_maintenance")
-        .select(`
-            id,
-            type,
-            description,
-            cost,
-            performed_at,
-            performed_by,
-            created_at
-        `)
-        .eq("asset_id", id)
-        .order("performed_at", { ascending: false })
-        .limit(10);
-
-    // Log for debugging (can remove later)
-    console.log("Maintenance query result:", { id, maintenanceHistory, maintenanceError });
+    // Fetch maintenance history + parent/peripheral relations in parallel
+    const [{ data: maintenanceHistory }, { data: parentAsset }, { data: peripherals }] = await Promise.all([
+        supabase
+            .from("asset_maintenance")
+            .select(`
+                id,
+                type,
+                description,
+                cost,
+                performed_at,
+                performed_by,
+                created_at
+            `)
+            .eq("asset_id", id)
+            .order("performed_at", { ascending: false })
+            .limit(10),
+        asset.parent_asset_id
+            ? supabase
+                .from("assets")
+                .select("id, asset_code, name, status")
+                .eq("id", asset.parent_asset_id)
+                .single()
+            : Promise.resolve({ data: null }),
+        supabase
+            .from("assets")
+            .select("id, asset_code, name, status, connection_note, asset_categories(name)")
+            .eq("parent_asset_id", id)
+            .order("name", { ascending: true }),
+    ]);
 
     return (
         <div className="min-h-screen bg-gradient-to-br from-slate-900 to-slate-800 p-4 sm:p-8">
@@ -177,6 +189,70 @@ export default async function PublicAssetPage({ params }: PageProps) {
                         )}
                     </CardContent>
                 </Card>
+
+                {/* Parent Asset (if this asset is a peripheral) */}
+                {parentAsset && (
+                    <Card className="bg-white/10 backdrop-blur-lg border-white/20 text-white">
+                        <CardHeader className="border-b border-white/10 pb-4">
+                            <CardTitle className="text-lg flex items-center gap-2">
+                                <Link2 className="h-5 w-5" />
+                                Terhubung ke Perangkat Induk
+                            </CardTitle>
+                        </CardHeader>
+                        <CardContent className="pt-4">
+                            <Link
+                                href={`/public/assets/${parentAsset.id}`}
+                                className="flex items-center justify-between p-3 rounded-lg bg-white/5 hover:bg-white/10 transition-colors border border-white/10"
+                            >
+                                <div>
+                                    <p className="font-semibold">{parentAsset.name}</p>
+                                    <p className="text-xs text-white/60 font-mono">
+                                        {parentAsset.asset_code}
+                                        {asset.connection_note ? ` • ${asset.connection_note}` : ""}
+                                    </p>
+                                </div>
+                                <Badge className={statusColors[parentAsset.status] || ""}>
+                                    {statusLabels[parentAsset.status] || parentAsset.status}
+                                </Badge>
+                            </Link>
+                        </CardContent>
+                    </Card>
+                )}
+
+                {/* Connected Peripherals */}
+                {peripherals && peripherals.length > 0 && (
+                    <Card className="bg-white/10 backdrop-blur-lg border-white/20 text-white">
+                        <CardHeader className="border-b border-white/10 pb-4">
+                            <CardTitle className="text-lg flex items-center gap-2">
+                                <Link2 className="h-5 w-5" />
+                                Peripheral Terhubung ({peripherals.length})
+                            </CardTitle>
+                        </CardHeader>
+                        <CardContent className="pt-4">
+                            <div className="space-y-2.5">
+                                {peripherals.map((peri: any) => (
+                                    <Link
+                                        key={peri.id}
+                                        href={`/public/assets/${peri.id}`}
+                                        className="flex items-center justify-between p-3 rounded-lg bg-white/5 hover:bg-white/10 transition-colors border border-white/10"
+                                    >
+                                        <div>
+                                            <p className="font-medium text-sm">{peri.name}</p>
+                                            <p className="text-xs text-white/60 font-mono">
+                                                {peri.asset_code}
+                                                {peri.asset_categories?.name ? ` • ${peri.asset_categories.name}` : ""}
+                                                {peri.connection_note ? ` • ${peri.connection_note}` : ""}
+                                            </p>
+                                        </div>
+                                        <Badge className={statusColors[peri.status] || ""}>
+                                            {statusLabels[peri.status] || peri.status}
+                                        </Badge>
+                                    </Link>
+                                ))}
+                            </div>
+                        </CardContent>
+                    </Card>
+                )}
 
                 {/* Maintenance History */}
                 {maintenanceHistory && maintenanceHistory.length > 0 && (
