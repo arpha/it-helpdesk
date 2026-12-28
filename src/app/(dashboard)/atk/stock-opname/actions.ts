@@ -34,6 +34,7 @@ export type StockOpnameItem = {
         name: string;
         unit: string;
         stock_quantity: number;
+        is_active?: boolean;
     } | null;
 };
 
@@ -99,7 +100,7 @@ export async function getStockOpnameSessions(): Promise<StockOpnameSession[]> {
     return sessions as StockOpnameSession[];
 }
 
-// Get session items
+// Get session items (excluding inactive items)
 export async function getStockOpnameItems(sessionId: string): Promise<StockOpnameItem[]> {
     const supabase = createAdminClient();
 
@@ -107,12 +108,14 @@ export async function getStockOpnameItems(sessionId: string): Promise<StockOpnam
         .from("stock_opname_items")
         .select(`
             *,
-            atk_items(name, unit, stock_quantity)
+            atk_items(name, unit, stock_quantity, is_active)
         `)
         .eq("session_id", sessionId)
         .order("created_at", { ascending: true });
 
-    return (data as StockOpnameItem[]) || [];
+    return ((data as StockOpnameItem[]) || []).filter(
+        (item) => item.atk_items?.is_active !== false
+    );
 }
 
 // Create new session
@@ -144,10 +147,11 @@ export async function createStockOpnameSession(notes?: string): Promise<ActionRe
             return { success: false, error: sessionError.message };
         }
 
-        // Get all ATK items and add to session
+        // Get all active ATK items and add to session
         const { data: items } = await supabase
             .from("atk_items")
-            .select("id, stock_quantity");
+            .select("id, stock_quantity")
+            .neq("is_active", false);
 
         if (items && items.length > 0) {
             const opnameItems = items.map(item => ({
