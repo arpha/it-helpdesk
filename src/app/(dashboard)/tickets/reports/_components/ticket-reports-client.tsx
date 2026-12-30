@@ -466,15 +466,26 @@ export default function TicketReportsClient() {
                     </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                    <Button
-                        variant="outline"
-                        onClick={() => window.print()}
-                        disabled={!report || isPending}
-                        className="gap-2"
+                    <Link
+                        href={`/tickets/reports/print?${new URLSearchParams({
+                            startDate,
+                            endDate,
+                            category,
+                            status,
+                            priority,
+                            technicianId,
+                            locationId,
+                        }).toString()}`}
                     >
-                        <Printer className="h-4 w-4" />
-                        Cetak / PDF
-                    </Button>
+                        <Button
+                            variant="outline"
+                            disabled={!report || isPending}
+                            className="gap-2"
+                        >
+                            <Printer className="h-4 w-4" />
+                            Laporan PDF (Format Atasan)
+                        </Button>
+                    </Link>
                     <Button
                         onClick={handleExportExcel}
                         disabled={!report || isPending}
