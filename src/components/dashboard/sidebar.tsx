@@ -89,6 +89,11 @@ const menuGroups: MenuGroup[] = [
                 icon: ClipboardList,
             },
             {
+                title: "Laporan Tiket",
+                href: "/tickets/reports",
+                icon: BarChart3,
+            },
+            {
                 title: "QR Generator",
                 href: "/qr-generator",
                 icon: QrCode,

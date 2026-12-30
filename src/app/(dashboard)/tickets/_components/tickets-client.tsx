@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import Link from "next/link";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useDataTable } from "@/hooks/use-data-table";
@@ -93,6 +94,7 @@ import {
     RotateCcw,
     Filter,
     Mic,
+    BarChart3,
 } from "lucide-react";
 import { VoiceTicketDialog } from "./voice-ticket-dialog";
 import {
@@ -697,7 +699,12 @@ export function TicketsClient() {
                         Kelola laporan insiden pengguna, penugasan perbaikan teknisi, dan pantau standar batas waktu layanan SLA
                     </p>
                 </div>
-                <div className="flex items-center gap-2.5 shrink-0">
+                <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                    <Link href="/tickets/reports">
+                        <Button variant="outline" className="gap-2 shadow-sm font-medium">
+                            <BarChart3 className="h-4 w-4" /> Laporan Tiket
+                        </Button>
+                    </Link>
                     <Button
                         variant="outline"
                         onClick={() => setIsVoiceOpen(true)}
