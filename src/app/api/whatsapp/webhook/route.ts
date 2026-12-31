@@ -6,6 +6,7 @@ import {
     formatPhoneNumber,
     resolveGroupTarget,
 } from "@/lib/fonnte/client";
+import { resolveLocationFromTextWithAI } from "@/lib/locations/resolve-location-ai";
 
 // In-memory conversation state (use Redis in production for multi-instance)
 const conversationState = new Map<string, {
@@ -440,9 +441,19 @@ export async function POST(request: NextRequest) {
             const formattedPhone = formatPhoneNumber(senderPhone);
             const displaySenderPhone = formattedPhone.startsWith("+") ? formattedPhone : `+${formattedPhone}`;
 
-            // 3. Create ticket in database
+            // 3. Resolve location from unitName / aduanText (with AI translation fallback)
+            const resolvedLocation = await resolveLocationFromTextWithAI({
+                unitText: unitName,
+                messageText: aduanText,
+            });
+            const displayUnit =
+                resolvedLocation && unitName !== "-" && resolvedLocation.name.toLowerCase() !== unitName.toLowerCase()
+                    ? `${unitName} (${resolvedLocation.name})`
+                    : resolvedLocation?.name || unitName;
+
+            // 4. Create ticket in database
             const cleanTitle = `[WA] ${aduanText.slice(0, 50)}${aduanText.length > 50 ? '...' : ''}`;
-            const fullDescription = `Aduan via WhatsApp Group\nPelapor: ${reporterName}\nUnit: ${unitName}\nPengirim (WA): ${displaySenderPhone}\n\nDetail Masalah:\n${aduanText}`;
+            const fullDescription = `Aduan via WhatsApp Group\nPelapor: ${reporterName}\nUnit: ${displayUnit}\nPengirim (WA): ${displaySenderPhone}\n\nDetail Masalah:\n${aduanText}`;
 
             const defaultCategory = hasIpsrsTag ? "sarana_lain" : "hardware";
 
@@ -457,7 +468,8 @@ export async function POST(request: NextRequest) {
                     status: "open",
                     unit_scope: targetUnit,
                     created_by: creatorProfile.id,
-                    assigned_to: null
+                    assigned_to: null,
+                    location_id: resolvedLocation?.id || null
                 })
                 .select("id")
                 .single();
@@ -469,12 +481,12 @@ export async function POST(request: NextRequest) {
 
             const ticketIdShort = newTicket.id.slice(0, 8).toUpperCase();
 
-            // 4. Send response message to WhatsApp Group
+            // 5. Send response message to WhatsApp Group
             const replyMessage = `🎫 *TIKET ${unitDisplayName.toUpperCase()} BERHASIL DIBUAT!*
 
 🆔 *ID Tiket:* ${ticketIdShort}
 👤 *Pelapor:* ${reporterName}
-🏢 *Unit:* ${unitName}
+🏢 *Unit:* ${displayUnit}
 📝 *Kendala:* ${aduanText}
 
 Aduan Anda telah terdaftar di ${unitDisplayName} (Menunggu penanganan teknisi).
@@ -729,6 +741,12 @@ async function handleConversation(
     if (step === "enter_description") {
         data.description = message;
 
+        // Resolve location from description via AI if mentioned
+        const resolvedBotLocation = await resolveLocationFromTextWithAI({
+            unitText: "",
+            messageText: data.description || "",
+        });
+
         // Create ticket in database with status "open" and empty technician
         const { data: ticket, error } = await supabase
             .from("tickets")
@@ -740,7 +758,7 @@ async function handleConversation(
                 status: "open",
                 created_by: profile.id,
                 assigned_to: null,
-                // location_id removed - not in profiles table
+                location_id: resolvedBotLocation?.id || null,
             })
             .select("id, title, category, priority")
             .single();

@@ -25,6 +25,7 @@ type UpdateTicketInput = {
     priority?: string;
     status?: string;
     assigned_to?: string;
+    location_id?: string;
     asset_id?: string;
     requester_id?: string;
     parts?: { item_id: string; quantity: number }[];
@@ -172,6 +173,7 @@ export async function updateTicket(input: UpdateTicketInput): Promise<ActionResu
         if (input.priority) updateData.priority = input.priority;
         if (input.status) updateData.status = input.status;
         if (input.assigned_to) updateData.assigned_to = input.assigned_to;
+        if (input.location_id !== undefined) updateData.location_id = input.location_id || null;
         if (input.asset_id !== undefined) updateData.asset_id = input.asset_id || null;
         if (input.requester_id !== undefined) updateData.requester_id = input.requester_id || null;
 

@@ -315,12 +315,14 @@ export function TicketsClient() {
     const [formDescription, setFormDescription] = useState("");
     const [formCategory, setFormCategory] = useState("hardware");
     const [formPriority, setFormPriority] = useState("medium");
+    const [formLocationId, setFormLocationId] = useState("");
     const [formAssetId, setFormAssetId] = useState("");
     const [formAssignee, setFormAssignee] = useState("");
     const [formResolution, setFormResolution] = useState("");
     const [completeCategory, setCompleteCategory] = useState("hardware");
     const [formRepairType, setFormRepairType] = useState(REPAIR_TYPES_BY_CATEGORY.hardware[0]);
     const [formParts, setFormParts] = useState<{ item_id: string; quantity: number }[]>([]);
+    const [locationPopoverOpen, setLocationPopoverOpen] = useState(false);
     const [assetPopoverOpen, setAssetPopoverOpen] = useState(false);
     const [partsPopoverOpenIdx, setPartsPopoverOpenIdx] = useState<number | null>(null);
     const [formRequester, setFormRequester] = useState(""); // Requester ID for admin
@@ -345,6 +347,7 @@ export function TicketsClient() {
         setFormDescription("");
         setFormCategory("hardware");
         setFormPriority("medium");
+        setFormLocationId("");
         setFormAssetId("");
         setFormAssignee("");
         setFormResolution("");
@@ -361,6 +364,7 @@ export function TicketsClient() {
                 description: formDescription,
                 category: formCategory,
                 priority: formPriority,
+                location_id: formLocationId || undefined,
                 asset_id: formAssetId || undefined,
                 requester_id: formRequester || undefined,
             });
@@ -382,6 +386,7 @@ export function TicketsClient() {
         setFormDescription(ticket.description || "");
         setFormCategory(ticket.category);
         setFormPriority(ticket.priority);
+        setFormLocationId(ticket.location_id || "");
         setFormAssetId(ticket.asset_id || "");
         setFormRequester(ticket.requester_id || "");
         if (ticket.parts && ticket.parts.length > 0) {
@@ -402,6 +407,7 @@ export function TicketsClient() {
                 description: formDescription,
                 category: formCategory,
                 priority: formPriority,
+                location_id: formLocationId || undefined,
                 asset_id: formAssetId || undefined,
                 requester_id: formRequester || undefined,
                 parts: formParts.filter(p => p.item_id && p.quantity > 0),
@@ -1045,6 +1051,53 @@ export function TicketsClient() {
                             </div>
                         </div>
                         <div className="space-y-2">
+                            <Label>Lokasi / Ruangan</Label>
+                            <Popover open={locationPopoverOpen} onOpenChange={setLocationPopoverOpen}>
+                                <PopoverTrigger asChild>
+                                    <Button
+                                        variant="outline"
+                                        role="combobox"
+                                        aria-expanded={locationPopoverOpen}
+                                        className="w-full justify-between font-normal"
+                                    >
+                                        {formLocationId ? (
+                                            <span className="truncate">
+                                                {locations?.find((l) => l.id === formLocationId)?.name || "Pilih lokasi..."}
+                                            </span>
+                                        ) : (
+                                            <span className="text-muted-foreground">Pilih atau cari lokasi ruangan...</span>
+                                        )}
+                                        <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+                                    </Button>
+                                </PopoverTrigger>
+                                <PopoverContent className="w-[400px] p-0" align="start">
+                                    <Command>
+                                        <CommandInput placeholder="Cari nama ruangan / unit..." />
+                                        <CommandList className="max-h-[200px]">
+                                            <CommandEmpty>Lokasi tidak ditemukan.</CommandEmpty>
+                                            <CommandGroup>
+                                                {locations?.map((loc) => (
+                                                    <CommandItem
+                                                        key={loc.id}
+                                                        value={loc.name}
+                                                        onSelect={() => {
+                                                            setFormLocationId(loc.id === formLocationId ? "" : loc.id);
+                                                            setLocationPopoverOpen(false);
+                                                        }}
+                                                    >
+                                                        <Check
+                                                            className={`mr-2 h-4 w-4 ${formLocationId === loc.id ? "opacity-100" : "opacity-0"}`}
+                                                        />
+                                                        <span>{loc.name}</span>
+                                                    </CommandItem>
+                                                ))}
+                                            </CommandGroup>
+                                        </CommandList>
+                                    </Command>
+                                </PopoverContent>
+                            </Popover>
+                        </div>
+                        <div className="space-y-2">
                             <Label>Aset Terkait (opsional)</Label>
                             <Popover open={assetPopoverOpen} onOpenChange={setAssetPopoverOpen}>
                                 <PopoverTrigger asChild>
@@ -1224,6 +1277,53 @@ export function TicketsClient() {
                             </div>
                         </div>
                         <div className="space-y-2">
+                            <Label>Lokasi / Ruangan</Label>
+                            <Popover open={locationPopoverOpen} onOpenChange={setLocationPopoverOpen}>
+                                <PopoverTrigger asChild>
+                                    <Button
+                                        variant="outline"
+                                        role="combobox"
+                                        aria-expanded={locationPopoverOpen}
+                                        className="w-full justify-between font-normal"
+                                    >
+                                        {formLocationId ? (
+                                            <span className="truncate">
+                                                {locations?.find((l) => l.id === formLocationId)?.name || "Pilih lokasi..."}
+                                            </span>
+                                        ) : (
+                                            <span className="text-muted-foreground">Pilih atau cari lokasi ruangan...</span>
+                                        )}
+                                        <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+                                    </Button>
+                                </PopoverTrigger>
+                                <PopoverContent className="w-[400px] p-0" align="start">
+                                    <Command>
+                                        <CommandInput placeholder="Cari nama ruangan / unit..." />
+                                        <CommandList className="max-h-[200px]">
+                                            <CommandEmpty>Lokasi tidak ditemukan.</CommandEmpty>
+                                            <CommandGroup>
+                                                {locations?.map((loc) => (
+                                                    <CommandItem
+                                                        key={loc.id}
+                                                        value={loc.name}
+                                                        onSelect={() => {
+                                                            setFormLocationId(loc.id === formLocationId ? "" : loc.id);
+                                                            setLocationPopoverOpen(false);
+                                                        }}
+                                                    >
+                                                        <Check
+                                                            className={`mr-2 h-4 w-4 ${formLocationId === loc.id ? "opacity-100" : "opacity-0"}`}
+                                                        />
+                                                        <span>{loc.name}</span>
+                                                    </CommandItem>
+                                                ))}
+                                            </CommandGroup>
+                                        </CommandList>
+                                    </Command>
+                                </PopoverContent>
+                            </Popover>
+                        </div>
+                        <div className="space-y-2">
                             <Label>Aset Terkait (opsional)</Label>
                             <Popover open={assetPopoverOpen} onOpenChange={setAssetPopoverOpen}>
                                 <PopoverTrigger asChild>
@@ -1276,6 +1376,51 @@ export function TicketsClient() {
                                                                 </span>
                                                             )}
                                                         </div>
+                                                    </CommandItem>
+                                                ))}
+                                            </CommandGroup>
+                                        </CommandList>
+                                    </Command>
+                                </PopoverContent>
+                            </Popover>
+                        </div>
+                        <div className="space-y-2">
+                            <Label>Lokasi / Ruangan</Label>
+                            <Popover>
+                                <PopoverTrigger asChild>
+                                    <Button
+                                        variant="outline"
+                                        role="combobox"
+                                        className="w-full justify-between font-normal"
+                                    >
+                                        {formLocationId ? (
+                                            <span className="truncate">
+                                                {locations?.find((l) => l.id === formLocationId)?.name || "Pilih lokasi..."}
+                                            </span>
+                                        ) : (
+                                            <span className="text-muted-foreground">Pilih atau cari lokasi ruangan...</span>
+                                        )}
+                                        <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+                                    </Button>
+                                </PopoverTrigger>
+                                <PopoverContent className="w-[400px] p-0" align="start">
+                                    <Command>
+                                        <CommandInput placeholder="Cari nama ruangan / unit..." />
+                                        <CommandList className="max-h-[200px]">
+                                            <CommandEmpty>Lokasi tidak ditemukan.</CommandEmpty>
+                                            <CommandGroup>
+                                                {locations?.map((loc) => (
+                                                    <CommandItem
+                                                        key={loc.id}
+                                                        value={loc.name}
+                                                        onSelect={() => {
+                                                            setFormLocationId(loc.id === formLocationId ? "" : loc.id);
+                                                        }}
+                                                    >
+                                                        <Check
+                                                            className={`mr-2 h-4 w-4 ${formLocationId === loc.id ? "opacity-100" : "opacity-0"}`}
+                                                        />
+                                                        <span>{loc.name}</span>
                                                     </CommandItem>
                                                 ))}
                                             </CommandGroup>
@@ -1954,6 +2099,51 @@ export function TicketsClient() {
                             </div>
                         )}
 
+                        <div className="space-y-2">
+                            <Label>Lokasi / Ruangan</Label>
+                            <Popover>
+                                <PopoverTrigger asChild>
+                                    <Button
+                                        variant="outline"
+                                        role="combobox"
+                                        className="w-full justify-between font-normal"
+                                    >
+                                        {formLocationId ? (
+                                            <span className="truncate">
+                                                {locations?.find((l) => l.id === formLocationId)?.name || "Pilih lokasi..."}
+                                            </span>
+                                        ) : (
+                                            <span className="text-muted-foreground">Pilih atau cari lokasi ruangan...</span>
+                                        )}
+                                        <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+                                    </Button>
+                                </PopoverTrigger>
+                                <PopoverContent className="w-[400px] p-0" align="start">
+                                    <Command>
+                                        <CommandInput placeholder="Cari nama ruangan / unit..." />
+                                        <CommandList className="max-h-[200px]">
+                                            <CommandEmpty>Lokasi tidak ditemukan.</CommandEmpty>
+                                            <CommandGroup>
+                                                {locations?.map((loc) => (
+                                                    <CommandItem
+                                                        key={loc.id}
+                                                        value={loc.name}
+                                                        onSelect={() => {
+                                                            setFormLocationId(loc.id === formLocationId ? "" : loc.id);
+                                                        }}
+                                                    >
+                                                        <Check
+                                                            className={`mr-2 h-4 w-4 ${formLocationId === loc.id ? "opacity-100" : "opacity-0"}`}
+                                                        />
+                                                        <span>{loc.name}</span>
+                                                    </CommandItem>
+                                                ))}
+                                            </CommandGroup>
+                                        </CommandList>
+                                    </Command>
+                                </PopoverContent>
+                            </Popover>
+                        </div>
                         <div className="space-y-2">
                             <div className="flex items-center justify-between">
                                 <Label>Suku Cadang / ATK Digunakan (opsional)</Label>
