@@ -6,12 +6,9 @@ import {
     VolumeX,
     Maximize2,
     Minimize2,
-    Wrench,
     Inbox,
-    CheckCircle2,
     Clock,
-    AlertOctagon,
-    Wifi,
+    CheckCircle2,
     Radio,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
@@ -29,8 +26,9 @@ interface QueueColumnProps {
     subtitle: string;
     count: number;
     tickets: IpsrsQueueTicket[];
-    accentColor: "amber" | "blue" | "emerald";
-    icon: React.ReactNode;
+    dotColor: string;
+    countStyle: string;
+    emptyIcon: React.ReactNode;
     highlightedIds: Set<string>;
     emptyMessage: string;
 }
@@ -40,8 +38,9 @@ function QueueColumn({
     subtitle,
     count,
     tickets,
-    accentColor,
-    icon,
+    dotColor,
+    countStyle,
+    emptyIcon,
     highlightedIds,
     emptyMessage,
 }: QueueColumnProps) {
@@ -122,60 +121,50 @@ function QueueColumn({
         };
     }, [tickets.length, isPaused]);
 
-    const headerColors = {
-        amber: "border-amber-500/40 bg-amber-500/10 text-amber-300",
-        blue: "border-sky-500/40 bg-sky-500/10 text-sky-300",
-        emerald: "border-emerald-500/40 bg-emerald-500/10 text-emerald-300",
-    }[accentColor];
-
-    const badgeColors = {
-        amber: "bg-amber-500 text-slate-950",
-        blue: "bg-sky-500 text-slate-950",
-        emerald: "bg-emerald-500 text-slate-950",
-    }[accentColor];
-
     return (
         <section
-            className="flex flex-col rounded-2xl border border-slate-800 bg-slate-900/50 overflow-hidden min-h-0"
+            className="flex flex-col rounded-2xl bg-slate-100/70 border border-slate-200/80 overflow-hidden min-h-0"
             onMouseEnter={() => setIsPaused(true)}
             onMouseLeave={() => setIsPaused(false)}
             onTouchStart={() => setIsPaused(true)}
             onTouchEnd={() => setIsPaused(false)}
         >
-            <div className={`px-5 py-4 border-b flex items-center justify-between gap-3 shrink-0 ${headerColors}`}>
-                <div className="flex items-center gap-3 min-w-0">
-                    <div className="p-2 rounded-xl bg-slate-950/50 shrink-0">{icon}</div>
-                    <div className="min-w-0">
-                        <h2 className="text-xl font-extrabold tracking-tight text-white truncate">
+            {/* Column Header */}
+            <div className="px-5 py-4 bg-white border-b border-slate-200/80 flex items-center justify-between gap-3 shrink-0">
+                <div className="min-w-0">
+                    <div className="flex items-center gap-2.5">
+                        <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${dotColor}`} />
+                        <h2 className="text-lg font-bold tracking-tight text-slate-900 truncate">
                             {title}
                         </h2>
-                        <p className="text-xs text-slate-300/80 truncate">{subtitle}</p>
                     </div>
+                    <p className="text-xs text-slate-500 mt-0.5 pl-5 truncate">{subtitle}</p>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
                     {isOverflowing && (
-                        <span className="text-[11px] font-medium px-2 py-0.5 rounded bg-slate-950/60 text-slate-300 border border-slate-700">
-                            {isPaused ? "Jeda" : "Auto-Roll"}
+                        <span className="text-[11px] font-medium px-2 py-0.5 rounded-md bg-slate-100 text-slate-500">
+                            {isPaused ? "Jeda" : "Auto-roll"}
                         </span>
                     )}
                     <span
-                        className={`text-2xl font-black px-3.5 py-1 rounded-xl tabular-nums ${badgeColors}`}
+                        className={`text-xl font-bold px-3 py-1 rounded-xl tabular-nums ${countStyle}`}
                     >
                         {count}
                     </span>
                 </div>
             </div>
 
+            {/* Scrollable Ticket List */}
             <div
                 ref={scrollRef}
-                className="flex-1 p-4 space-y-3 overflow-y-auto [scrollbar-width:thin] [scrollbar-color:#334155_transparent]"
+                className="flex-1 p-3.5 space-y-2.5 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
             >
                 {tickets.length === 0 ? (
-                    <div className="h-full min-h-[260px] flex flex-col items-center justify-center text-center text-slate-500 px-6">
-                        <div className="w-12 h-12 rounded-full bg-slate-800/70 flex items-center justify-center mb-3">
-                            {icon}
+                    <div className="h-full min-h-[260px] flex flex-col items-center justify-center text-center px-6">
+                        <div className="w-11 h-11 rounded-full bg-white border border-slate-200 flex items-center justify-center text-slate-400 mb-3 shadow-xs">
+                            {emptyIcon}
                         </div>
-                        <p className="text-base font-medium text-slate-400">{emptyMessage}</p>
+                        <p className="text-sm font-medium text-slate-500">{emptyMessage}</p>
                     </div>
                 ) : (
                     tickets.map((ticket) => (
@@ -293,7 +282,7 @@ export function IpsrsTvBoard({ initialData }: { initialData: IpsrsQueuePayload }
         return () => clearInterval(timer);
     }, []);
 
-    // Polling fallback (every 20s)
+    // Polling fallback (every 8s)
     useEffect(() => {
         const timer = setInterval(() => {
             void fetchLatest();
@@ -347,9 +336,17 @@ export function IpsrsTvBoard({ initialData }: { initialData: IpsrsQueuePayload }
             now.toLocaleTimeString("id-ID", {
                 hour: "2-digit",
                 minute: "2-digit",
-                second: "2-digit",
                 timeZone: "Asia/Jakarta",
             }),
+        [now]
+    );
+
+    const formattedSeconds = useMemo(
+        () =>
+            now.toLocaleTimeString("id-ID", {
+                second: "2-digit",
+                timeZone: "Asia/Jakarta",
+            }).padStart(2, "0"),
         [now]
     );
 
@@ -366,66 +363,64 @@ export function IpsrsTvBoard({ initialData }: { initialData: IpsrsQueuePayload }
     );
 
     return (
-        <div className="min-h-screen lg:h-screen lg:overflow-hidden bg-slate-950 text-slate-100 flex flex-col p-4 lg:p-6 gap-4 select-none">
-            {/* Top Header Bar */}
-            <header className="rounded-2xl border border-slate-800 bg-slate-900/90 px-5 py-3.5 flex flex-wrap items-center justify-between gap-4 shadow-lg">
+        <div className="min-h-screen lg:h-screen lg:overflow-hidden bg-[#F4F6F8] text-slate-900 flex flex-col p-4 lg:p-6 gap-4 select-none">
+            {/* Clean Top Bar */}
+            <header className="rounded-2xl bg-white border border-slate-200/90 px-6 py-4 flex flex-wrap items-center justify-between gap-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
                 <div className="flex items-center gap-4">
-                    <div className="w-12 h-12 rounded-xl bg-amber-500/15 border border-amber-500/40 flex items-center justify-center text-amber-400">
-                        <Wrench className="w-7 h-7" />
+                    <div className="w-11 h-11 rounded-xl bg-slate-900 text-white flex items-center justify-center font-black text-sm tracking-tight shrink-0">
+                        IPSRS
                     </div>
                     <div>
-                        <div className="flex items-center gap-2.5">
-                            <h1 className="text-2xl lg:text-3xl font-black tracking-tight text-white">
-                                ANTRIAN LAYANAN IPSRS
+                        <div className="flex items-center gap-3">
+                            <h1 className="text-xl lg:text-2xl font-bold tracking-tight text-slate-900">
+                                Antrian Layanan Sarana & Prasarana
                             </h1>
                             {data.summary.urgentOpenCount > 0 && (
-                                <span className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-red-600 text-white text-xs font-bold animate-pulse">
-                                    <AlertOctagon className="w-3.5 h-3.5" />
-                                    {data.summary.urgentOpenCount} URGENT
+                                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-xs font-semibold">
+                                    <span className="w-1.5 h-1.5 rounded-full bg-rose-600 animate-ping" />
+                                    {data.summary.urgentOpenCount} Urgent
                                 </span>
                             )}
                         </div>
-                        <p className="text-sm text-slate-400">
-                            Instalasi Pemeliharaan Sarana & Prasarana Rumah Sakit — SI-Mantap
-                        </p>
+                        <div className="flex items-center gap-2 text-xs text-slate-500 mt-0.5">
+                            <span className="inline-flex items-center gap-1.5">
+                                <span
+                                    className={`w-1.5 h-1.5 rounded-full ${
+                                        isRealtimeConnected ? "bg-emerald-500" : "bg-slate-400"
+                                    }`}
+                                />
+                                {isRealtimeConnected ? "Terhubung langsung" : "Sinkronisasi berkala"}
+                            </span>
+                            <span className="text-slate-300">•</span>
+                            <span>SI-Mantap RSUD</span>
+                        </div>
                     </div>
                 </div>
 
                 {/* Right Controls + Clock */}
-                <div className="flex items-center gap-3 flex-wrap">
-                    <div
-                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold ${
-                            isRealtimeConnected
-                                ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300"
-                                : "bg-slate-800 border-slate-700 text-slate-300"
-                        }`}
-                    >
-                        <Wifi className="w-3.5 h-3.5" />
-                        <span>{isRealtimeConnected ? "LIVE REALTIME" : "AUTO SYNC 8s"}</span>
-                    </div>
-
+                <div className="flex items-center gap-2.5 flex-wrap">
                     <button
                         type="button"
                         onClick={toggleSound}
-                        className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border text-sm font-semibold transition cursor-pointer ${
+                        className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs font-semibold transition cursor-pointer ${
                             soundEnabled
-                                ? "bg-cyan-500/20 border-cyan-400/50 text-cyan-200 hover:bg-cyan-500/30"
-                                : "bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700"
+                                ? "bg-slate-900 border-slate-900 text-white hover:bg-slate-800"
+                                : "bg-white border-slate-200 text-slate-700 hover:bg-slate-50"
                         }`}
                     >
                         {soundEnabled ? (
-                            <Volume2 className="w-4 h-4 text-cyan-300" />
+                            <Volume2 className="w-4 h-4" />
                         ) : (
                             <VolumeX className="w-4 h-4 text-slate-400" />
                         )}
-                        <span>{soundEnabled ? "Suara TTS Aktif" : "Aktifkan Suara TTS"}</span>
+                        <span>{soundEnabled ? "Suara Aktif" : "Aktifkan Suara"}</span>
                     </button>
 
                     <button
                         type="button"
                         onClick={toggleFullscreen}
-                        title="Toggle Fullscreen"
-                        className="p-2 rounded-xl bg-slate-800 border border-slate-700 text-slate-300 hover:bg-slate-700 cursor-pointer"
+                        title="Layar Penuh"
+                        className="p-2 rounded-xl bg-white border border-slate-200 text-slate-600 hover:bg-slate-50 cursor-pointer transition"
                     >
                         {isFullscreen ? (
                             <Minimize2 className="w-4 h-4" />
@@ -434,34 +429,35 @@ export function IpsrsTvBoard({ initialData }: { initialData: IpsrsQueuePayload }
                         )}
                     </button>
 
-                    <div className="pl-3 border-l border-slate-800 text-right">
-                        <div className="text-2xl lg:text-3xl font-mono font-black text-white tabular-nums leading-none">
-                            {formattedTime} <span className="text-sm font-bold text-slate-400">WIB</span>
+                    <div className="pl-4 ml-1 border-l border-slate-200 text-right">
+                        <div className="text-2xl lg:text-3xl font-bold tracking-tight text-slate-900 tabular-nums leading-none">
+                            {formattedTime}
+                            <span className="text-base font-medium text-slate-400">:{formattedSeconds}</span>
+                            <span className="text-xs font-semibold text-slate-400 ml-1.5">WIB</span>
                         </div>
-                        <div className="text-xs text-slate-400 mt-1">{formattedDate}</div>
+                        <div className="text-xs text-slate-500 mt-1">{formattedDate}</div>
                     </div>
                 </div>
             </header>
 
-            {/* Active TTS Announcement Banner */}
+            {/* Active TTS Banner */}
             {isSpeaking && currentText && (
-                <div className="rounded-xl border border-cyan-500/40 bg-cyan-500/10 px-4 py-2.5 flex items-center gap-3 text-cyan-200 animate-pulse">
-                    <Radio className="w-5 h-5 text-cyan-400 shrink-0" />
-                    <span className="text-sm lg:text-base font-semibold truncate">
-                        Pengumuman Suara: {currentText}
-                    </span>
+                <div className="rounded-xl border border-blue-200 bg-blue-50/80 px-4 py-2.5 flex items-center gap-2.5 text-blue-900">
+                    <Radio className="w-4 h-4 text-blue-600 shrink-0 animate-pulse" />
+                    <span className="text-sm font-medium truncate">{currentText}</span>
                 </div>
             )}
 
-            {/* 3-Column Queue Board */}
+            {/* 3-Column Board */}
             <main className="flex-1 grid grid-cols-1 lg:grid-cols-3 gap-4 min-h-0">
                 <QueueColumn
                     title="Tiket Masuk"
                     subtitle="Menunggu penanganan teknisi"
                     count={data.summary.openCount}
                     tickets={data.queues.incoming}
-                    accentColor="amber"
-                    icon={<Inbox className="w-6 h-6 text-amber-400" />}
+                    dotColor="bg-amber-500"
+                    countStyle="bg-amber-50 text-amber-800 border border-amber-200/80"
+                    emptyIcon={<Inbox className="w-5 h-5" />}
                     highlightedIds={highlightedIds}
                     emptyMessage="Tidak ada antrian tiket masuk"
                 />
@@ -471,33 +467,44 @@ export function IpsrsTvBoard({ initialData }: { initialData: IpsrsQueuePayload }
                     subtitle="Sedang ditangani di lapangan"
                     count={data.summary.inProgressCount}
                     tickets={data.queues.inProgress}
-                    accentColor="blue"
-                    icon={<Clock className="w-6 h-6 text-sky-400" />}
+                    dotColor="bg-blue-600"
+                    countStyle="bg-blue-50 text-blue-800 border border-blue-200/80"
+                    emptyIcon={<Clock className="w-5 h-5" />}
                     highlightedIds={highlightedIds}
                     emptyMessage="Belum ada tiket yang sedang diproses"
                 />
 
                 <QueueColumn
                     title="Selesai Hari Ini"
-                    subtitle="Tiket tuntas ditangani hari ini"
+                    subtitle="Tuntas ditangani hari ini"
                     count={data.summary.resolvedTodayCount}
                     tickets={data.queues.resolvedToday}
-                    accentColor="emerald"
-                    icon={<CheckCircle2 className="w-6 h-6 text-emerald-400" />}
+                    dotColor="bg-emerald-600"
+                    countStyle="bg-emerald-50 text-emerald-800 border border-emerald-200/80"
+                    emptyIcon={<CheckCircle2 className="w-5 h-5" />}
                     highlightedIds={highlightedIds}
                     emptyMessage="Belum ada tiket selesai hari ini"
                 />
             </main>
 
-            {/* Footer Ticker */}
-            <footer className="rounded-xl border border-slate-800/80 bg-slate-900/60 px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
-                <span>
-                    Prioritas Penanganan: <strong className="text-red-400">Urgent (4j)</strong> •{" "}
-                    <strong className="text-orange-400">High (8j)</strong> •{" "}
-                    <strong className="text-amber-300">Medium (24j)</strong> •{" "}
-                    <strong className="text-sky-300">Low (48j)</strong>
-                </span>
-                <span>Lapor Gangguan Sarana & Prasarana: #puntenIPSRS</span>
+            {/* Minimal Footer */}
+            <footer className="px-2 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                <div className="flex items-center gap-4">
+                    <span>Target SLA:</span>
+                    <span className="inline-flex items-center gap-1.5">
+                        <span className="w-1.5 h-1.5 rounded-full bg-rose-600" /> Urgent 4j
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                        <span className="w-1.5 h-1.5 rounded-full bg-orange-500" /> High 8j
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                        <span className="w-1.5 h-1.5 rounded-full bg-amber-500" /> Medium 24j
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                        <span className="w-1.5 h-1.5 rounded-full bg-slate-400" /> Low 48j
+                    </span>
+                </div>
+                <span>Pelaporan WhatsApp: <strong className="font-semibold text-slate-700">#puntenIPSRS</strong></span>
             </footer>
         </div>
     );

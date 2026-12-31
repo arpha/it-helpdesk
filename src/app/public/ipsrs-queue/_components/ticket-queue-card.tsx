@@ -1,31 +1,35 @@
 "use client";
 
-import { Clock, MapPin, UserCheck, AlertTriangle, CheckCircle2 } from "lucide-react";
+import { MapPin, User, Clock, CheckCircle2, AlertCircle } from "lucide-react";
 import type { IpsrsQueueTicket } from "@/lib/ipsrs-queue";
 
-const PRIORITY_STYLES: Record<
+const PRIORITY_META: Record<
     IpsrsQueueTicket["priority"],
-    { label: string; badge: string; border: string }
+    { label: string; dot: string; text: string; bg: string }
 > = {
     urgent: {
-        label: "URGENT",
-        badge: "bg-red-500 text-white border-red-400 animate-pulse",
-        border: "border-l-red-500",
+        label: "Urgent",
+        dot: "bg-rose-600",
+        text: "text-rose-700",
+        bg: "bg-rose-50 border-rose-200/80",
     },
     high: {
-        label: "HIGH",
-        badge: "bg-orange-500/20 text-orange-300 border-orange-500/40",
-        border: "border-l-orange-500",
+        label: "High",
+        dot: "bg-orange-500",
+        text: "text-orange-700",
+        bg: "bg-orange-50 border-orange-200/80",
     },
     medium: {
-        label: "MEDIUM",
-        badge: "bg-amber-500/20 text-amber-300 border-amber-500/40",
-        border: "border-l-amber-400",
+        label: "Medium",
+        dot: "bg-amber-500",
+        text: "text-amber-700",
+        bg: "bg-amber-50/70 border-amber-200/70",
     },
     low: {
-        label: "LOW",
-        badge: "bg-sky-500/20 text-sky-300 border-sky-500/40",
-        border: "border-l-sky-400",
+        label: "Low",
+        dot: "bg-slate-400",
+        text: "text-slate-600",
+        bg: "bg-slate-100 border-slate-200/80",
     },
 };
 
@@ -51,82 +55,91 @@ interface TicketQueueCardProps {
 }
 
 export function TicketQueueCard({ ticket, isHighlighted }: TicketQueueCardProps) {
-    const pStyle = PRIORITY_STYLES[ticket.priority];
+    const pMeta = PRIORITY_META[ticket.priority];
+    const cleanTitle = ticket.title.replace(/^\[WA\]\s*/i, "").trim();
 
     return (
-        <div
-            className={`rounded-xl border border-slate-800 border-l-4 ${pStyle.border} bg-slate-900/90 p-4 shadow-md transition-all duration-500 ${
+        <article
+            className={`rounded-xl border bg-white p-4 transition-all duration-500 ${
                 isHighlighted
-                    ? "ring-2 ring-cyan-400 bg-slate-800/95 scale-[1.01]"
-                    : ""
+                    ? "border-blue-500 ring-4 ring-blue-500/10 shadow-md"
+                    : "border-slate-200/90 shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
             }`}
         >
-            {/* Top row: Code + Priority + Category */}
-            <div className="flex items-center justify-between gap-2 mb-2">
+            {/* Top Meta Row */}
+            <div className="flex items-center justify-between gap-2 mb-2.5">
                 <div className="flex items-center gap-2 min-w-0">
-                    <span className="font-mono text-sm font-bold tracking-wider px-2 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700">
+                    <span className="font-mono text-xs font-semibold tracking-wide text-slate-500 bg-slate-100 px-2 py-0.5 rounded-md">
                         #{ticket.shortCode}
                     </span>
                     <span
-                        className={`text-xs font-bold px-2 py-0.5 rounded border ${pStyle.badge}`}
+                        className={`inline-flex items-center gap-1.5 text-xs font-semibold px-2 py-0.5 rounded-md border ${pMeta.bg} ${pMeta.text}`}
                     >
-                        {pStyle.label}
+                        <span className={`w-1.5 h-1.5 rounded-full ${pMeta.dot}`} />
+                        {pMeta.label}
                     </span>
                 </div>
-                <span className="text-xs font-medium px-2.5 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700 truncate max-w-[160px]">
+                <span className="text-xs font-medium text-slate-500 truncate max-w-[160px]">
                     {ticket.categoryLabel}
                 </span>
             </div>
 
-            {/* Title */}
-            <h3 className="text-lg font-bold text-white leading-snug line-clamp-2 mb-2.5">
-                {ticket.title}
-            </h3>
-
-            {/* Meta row: Location & Technician */}
-            <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-slate-300">
-                <div className="flex items-center gap-1.5 min-w-0">
-                    <MapPin className="w-4 h-4 text-cyan-400 shrink-0" />
-                    <span className="truncate font-medium">
-                        {ticket.locationName || "Lokasi Umum"}
-                    </span>
+            {/* Location + Title */}
+            <div className="mb-3">
+                <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-900 mb-1">
+                    <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    <span className="truncate">{ticket.locationName || "Lokasi Umum"}</span>
                 </div>
-
-                {ticket.technicianName && (
-                    <div className="flex items-center gap-1.5 text-emerald-300 min-w-0">
-                        <UserCheck className="w-4 h-4 shrink-0" />
-                        <span className="truncate font-medium">{ticket.technicianName}</span>
-                    </div>
-                )}
+                <h3 className="text-[15px] font-medium text-slate-600 leading-snug line-clamp-2">
+                    {cleanTitle}
+                </h3>
             </div>
 
-            {/* Bottom row: Time & SLA */}
-            <div className="mt-2.5 pt-2 border-t border-slate-800/80 flex items-center justify-between text-xs text-slate-400">
+            {/* Footer Row */}
+            <div className="pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2 text-xs">
                 {ticket.status === "resolved" ? (
                     <>
-                        <span className="flex items-center gap-1 text-emerald-400 font-medium">
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            Selesai pukul {formatTime(ticket.resolvedAt)} WIB
+                        <span className="inline-flex items-center gap-1.5 text-emerald-700 font-medium">
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                            Selesai {formatTime(ticket.resolvedAt)}
                         </span>
-                        <span>Durasi: {formatDuration(ticket.elapsedMinutes)}</span>
+                        <div className="flex items-center gap-3 text-slate-500">
+                            {ticket.technicianName && (
+                                <span className="inline-flex items-center gap-1 truncate max-w-[140px]">
+                                    <User className="w-3 h-3 text-slate-400" />
+                                    {ticket.technicianName}
+                                </span>
+                            )}
+                            <span className="tabular-nums">{formatDuration(ticket.elapsedMinutes)}</span>
+                        </div>
                     </>
                 ) : (
                     <>
-                        <span className="flex items-center gap-1">
-                            <Clock className="w-3.5 h-3.5" />
-                            Masuk {formatTime(ticket.createdAt)} WIB
-                        </span>
-                        {ticket.isOverdue ? (
-                            <span className="flex items-center gap-1 text-red-400 font-semibold">
-                                <AlertTriangle className="w-3.5 h-3.5" />
-                                Lewat SLA ({formatDuration(ticket.elapsedMinutes)})
+                        {ticket.technicianName ? (
+                            <span className="inline-flex items-center gap-1.5 text-slate-700 font-medium truncate max-w-[180px]">
+                                <User className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                                <span className="truncate">{ticket.technicianName}</span>
                             </span>
                         ) : (
-                            <span>Berjalan {formatDuration(ticket.elapsedMinutes)}</span>
+                            <span className="inline-flex items-center gap-1.5 text-slate-400">
+                                <Clock className="w-3.5 h-3.5" />
+                                Masuk {formatTime(ticket.createdAt)}
+                            </span>
+                        )}
+
+                        {ticket.isOverdue ? (
+                            <span className="inline-flex items-center gap-1 text-rose-600 font-semibold tabular-nums shrink-0">
+                                <AlertCircle className="w-3.5 h-3.5" />
+                                +{formatDuration(ticket.elapsedMinutes)}
+                            </span>
+                        ) : (
+                            <span className="text-slate-400 tabular-nums shrink-0">
+                                {formatDuration(ticket.elapsedMinutes)}
+                            </span>
                         )}
                     </>
                 )}
             </div>
-        </div>
+        </article>
     );
 }
