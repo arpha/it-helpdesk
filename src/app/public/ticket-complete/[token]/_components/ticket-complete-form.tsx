@@ -19,6 +19,8 @@ import {
     X,
 } from "lucide-react";
 import type { TicketCompletionContext } from "@/lib/tickets/action-token";
+import type { TicketBaDetails } from "@/lib/tickets/ba-helper";
+import { TicketBaView } from "@/components/tickets/ticket-ba-view";
 
 const REPAIR_TYPES_BY_CATEGORY: Record<string, string[]> = {
     hardware: ["Repair / Replacement", "Upgrade", "Cleaning", "Inspection / Troubleshooting"],
@@ -227,6 +229,10 @@ export function TicketCompleteForm({
     const [submitting, setSubmitting] = useState(false);
     const [errorMsg, setErrorMsg] = useState<string | null>(null);
     const [completed, setCompleted] = useState(false);
+    const [completedBa, setCompletedBa] = useState<{
+        details: TicketBaDetails;
+        signToken: string;
+    } | null>(null);
 
     const repairOptions = REPAIR_TYPES_BY_CATEGORY[category] || REPAIR_TYPES_BY_CATEGORY.sarana_lain;
     const selectedAsset = assets.find((a) => a.id === assetId);
@@ -275,6 +281,12 @@ export function TicketCompleteForm({
                 return;
             }
 
+            if (data.baDetails && data.baSignToken) {
+                setCompletedBa({
+                    details: data.baDetails as TicketBaDetails,
+                    signToken: data.baSignToken as string,
+                });
+            }
             setCompleted(true);
         } catch {
             setErrorMsg("Koneksi gagal. Silakan coba lagi.");
@@ -283,6 +295,17 @@ export function TicketCompleteForm({
     };
 
     if (completed) {
+        if (completedBa) {
+            return (
+                <div className="min-h-screen bg-[#F4F6F8] py-2 print:bg-white print:py-0">
+                    <TicketBaView
+                        initialBa={completedBa.details}
+                        signToken={completedBa.signToken}
+                    />
+                </div>
+            );
+        }
+
         return (
             <div className="min-h-screen flex items-center justify-center p-4">
                 <div className="w-full max-w-md rounded-3xl bg-white border border-slate-200 p-7 text-center shadow-sm space-y-3">

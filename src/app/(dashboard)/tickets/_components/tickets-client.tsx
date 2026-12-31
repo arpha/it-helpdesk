@@ -1943,11 +1943,25 @@ export function TicketsClient() {
                                         </div>
 
                                         {selectedTicket.resolved_at && (
-                                            <div className="text-xs text-muted-foreground flex items-center justify-between pt-1">
+                                            <div className="text-xs text-muted-foreground flex flex-wrap items-center justify-between gap-2 pt-1">
                                                 <span>Diselesaikan pada: <strong className="text-foreground">{formatFullDateTime(selectedTicket.resolved_at)}</strong></span>
                                                 {selectedTicket.resolver?.full_name && (
                                                     <span>Oleh Teknisi: <strong className="text-foreground">{selectedTicket.resolver.full_name}</strong></span>
                                                 )}
+                                            </div>
+                                        )}
+
+                                        {(selectedTicket.status === "resolved" || selectedTicket.status === "closed") && (
+                                            <div className="pt-2 flex justify-end">
+                                                <Link
+                                                    href={`/public/ticket-ba/${selectedTicket.id}`}
+                                                    target="_blank"
+                                                    rel="noopener noreferrer"
+                                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-600/30 bg-emerald-500/10 hover:bg-emerald-500/20 text-xs font-semibold text-emerald-700 dark:text-emerald-300 transition"
+                                                >
+                                                    <FileText className="h-3.5 w-3.5" />
+                                                    Lihat / Cetak Berita Acara (BA)
+                                                </Link>
                                             </div>
                                         )}
                                     </div>

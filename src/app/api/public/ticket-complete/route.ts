@@ -3,6 +3,11 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { consumeTicketActionToken } from "@/lib/tickets/action-token";
 import { completeTicketCore } from "@/lib/tickets/complete-ticket-core";
 import { createEmergencyPurchaseForTicket } from "@/lib/atk/emergency-purchase";
+import {
+    generateBaNumber,
+    generateBaSignToken,
+    getTicketBaDetails,
+} from "@/lib/tickets/ba-helper";
 import { formatPhoneNumber, sendWhatsAppMessage } from "@/lib/fonnte/client";
 import type { MatchedSparepart, UnmatchedSparepart } from "@/lib/atk/resolve-spareparts-ai";
 import type { UnitScope } from "@/lib/unit-scope";
@@ -149,7 +154,23 @@ export async function POST(request: NextRequest) {
             return NextResponse.json({ error: result.error || "Gagal menyelesaikan tiket" }, { status: 500 });
         }
 
-        // Send DM confirmation to User / Requester
+        // Generate BA Number & 1-time BA Sign Token
+        const baNumber = generateBaNumber(consumed.ticketId, ticketUnit);
+        const { rawToken: baSignToken, tokenHash: baSignTokenHash } = generateBaSignToken();
+
+        await supabase
+            .from("tickets")
+            .update({
+                ba_number: baNumber,
+                ba_sign_token_hash: baSignTokenHash,
+            })
+            .eq("id", consumed.ticketId);
+
+        const appBaseUrl =
+            process.env.NEXT_PUBLIC_APP_URL?.replace(/\/$/, "") || request.nextUrl.origin;
+        const baSignUrl = `${appBaseUrl}/public/ticket-ba/${consumed.ticketId}?sign=${baSignToken}`;
+
+        // Send DM confirmation to User / Requester (with BA signature link)
         try {
             const [{ data: techProfile }, requesterProfileRes] = await Promise.all([
                 supabase
@@ -185,16 +206,20 @@ export async function POST(request: NextRequest) {
 
                 await sendWhatsAppMessage({
                     target: requesterWaPhone,
-                    message: `✅ *TIKET ANDA TELAH SELESAI DITANGANI*\n\n🆔 *ID Tiket:*\n${numericId}\n\n📋 *Tiket:* ${ticketRow.title}\n👷 *Teknisi:* ${techName}\n📝 *Tindakan:* ${notes}${partsText}\n\nTerima kasih telah menggunakan layanan SI-Mantap.`,
+                    message: `✅ *TIKET ANDA TELAH SELESAI DITANGANI*\n\n🆔 *ID Tiket:*\n${numericId}\n\n📋 *Tiket:* ${ticketRow.title}\n👷 *Teknisi:* ${techName}\n📝 *Tindakan:* ${notes}${partsText}\n\n✍️ *Tanda Tangani Berita Acara (BA):*\n${baSignUrl}\n\nTerima kasih telah menggunakan layanan SI-Mantap.`,
                 });
             }
         } catch (notifyErr) {
             console.warn("Failed to notify requester via WA DM:", notifyErr);
         }
 
+        const baDetails = await getTicketBaDetails(consumed.ticketId, baSignToken);
+
         return NextResponse.json({
             success: true,
             recordedParts: result.recordedParts,
+            baSignToken,
+            baDetails,
         });
     } catch (error) {
         console.error("Public ticket-complete POST error:", error);
