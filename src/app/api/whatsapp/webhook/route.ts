@@ -8,6 +8,7 @@ import {
 } from "@/lib/fonnte/client";
 import { resolveLocationFromTextWithAI } from "@/lib/locations/resolve-location-ai";
 import { completeTicketCore } from "@/lib/tickets/complete-ticket-core";
+import { createTicketActionToken } from "@/lib/tickets/action-token";
 
 /**
  * Converts the first 8 hex characters of a UUID into a deterministic 10-digit
@@ -322,16 +323,18 @@ ${toNumericTicketCode(matchedTicket.id)}
 
                 const { data: techProfile } = await supabase
                     .from("profiles")
-                    .select("id, full_name, role, is_active")
+                    .select("id, full_name, role, is_active, whatsapp_phone")
                     .ilike("whatsapp_phone", `%${last9Digits}`)
                     .in("role", ["admin", "staff_it", "manager_it", "staff_ipsrs", "manager_ipsrs"])
                     .neq("is_active", false)
                     .limit(1)
                     .single();
 
+                const techDmTarget = formatPhoneNumber(techProfile?.whatsapp_phone || senderPhone);
+
                 if (!techProfile) {
                     await sendWhatsAppMessage({
-                        target: resolvedTarget,
+                        target: techDmTarget,
                         message: `❌ Maaf, nomor WA Anda (*+${formattedSender}*) belum terdaftar sebagai Teknisi IT / IPSRS aktif.`,
                     });
                     return NextResponse.json({ status: "mangga_unauthorized" });
@@ -349,7 +352,7 @@ ${toNumericTicketCode(matchedTicket.id)}
 
                 let ticketQuery = supabase
                     .from("tickets")
-                    .select("id, title, status, unit_scope, assigned_to, created_at, assignee:profiles!tickets_assigned_to_fkey(full_name)")
+                    .select("id, title, description, status, unit_scope, assigned_to, created_at, location:locations(name)")
                     .in("unit_scope", allowedUnits)
                     .order("created_at", { ascending: false })
                     .limit(80);
@@ -361,7 +364,7 @@ ${toNumericTicketCode(matchedTicket.id)}
                 const { data: candidateTickets, error: ticketQueryErr } = await ticketQuery;
                 if (ticketQueryErr || !candidateTickets) {
                     await sendWhatsAppMessage({
-                        target: resolvedTarget,
+                        target: techDmTarget,
                         message: "❌ Gagal mengambil data tiket. Silakan coba lagi.",
                     });
                     return NextResponse.json({ status: "mangga_query_error" });
@@ -373,7 +376,7 @@ ${toNumericTicketCode(matchedTicket.id)}
 
                 if (!targetTicket) {
                     await sendWhatsAppMessage({
-                        target: resolvedTarget,
+                        target: techDmTarget,
                         message: explicitIdLower
                             ? `❌ Tiket dengan ID *${explicitIdLower.toUpperCase()}* tidak ditemukan pada unit Anda.`
                             : "✅ Tidak ada tiket aktif yang menunggu/diproses saat ini.",
@@ -382,10 +385,6 @@ ${toNumericTicketCode(matchedTicket.id)}
                 }
 
                 const numericId = toNumericTicketCode(targetTicket.id);
-                const techName = techProfile.full_name || "Teknisi";
-                const prevAssignee = (
-                    targetTicket.assignee as unknown as { full_name?: string } | null
-                )?.full_name;
 
                 const { error: updErr } = await supabase
                     .from("tickets")
@@ -398,18 +397,51 @@ ${toNumericTicketCode(matchedTicket.id)}
 
                 if (updErr) {
                     await sendWhatsAppMessage({
-                        target: resolvedTarget,
+                        target: techDmTarget,
                         message: `❌ Gagal mengalihkan tiket *${numericId}*: ${updErr.message}`,
                     });
                     return NextResponse.json({ status: "mangga_update_error" });
                 }
 
-                await sendWhatsAppMessage({
-                    target: resolvedTarget,
-                    message: `🙋 *TIKET DIALIHKAN KE ${techName.toUpperCase()}*\n\n🆔 *ID Tiket:*\n${numericId}\n\n📋 *Tiket:* ${targetTicket.title}${prevAssignee && prevAssignee !== techName ? `\n🔄 *Sebelumnya:* ${prevAssignee}` : ""}\n📊 *Status:* Diproses (In Progress)\n\nSelesaikan tiket:\n#selesai ${numericId}`,
+                const locRel = targetTicket.location as unknown as { name?: string } | { name?: string }[] | null;
+                const locName = Array.isArray(locRel) ? locRel[0]?.name : locRel?.name;
+
+                const tokenResult = await createTicketActionToken({
+                    ticketId: targetTicket.id,
+                    technicianId: techProfile.id,
                 });
 
-                return NextResponse.json({ status: "ticket_reassigned_via_mangga", ticketId: targetTicket.id });
+                const appBaseUrl =
+                    process.env.NEXT_PUBLIC_APP_URL?.replace(/\/$/, "") ||
+                    request.nextUrl.origin;
+                const magicLink = tokenResult
+                    ? `${appBaseUrl}/public/ticket-complete/${tokenResult.rawToken}`
+                    : null;
+
+                const dmMessage = `🛠️ *TUGAS TIKET UNTUK ANDA*
+
+🆔 *ID Tiket:*
+${numericId}
+
+📌 *Judul:* ${targetTicket.title}${locName ? `\n📍 *Lokasi:* ${locName}` : ""}${targetTicket.description ? `\n📝 *Detail:*\n${targetTicket.description}` : ""}
+
+📊 *Status:* Diproses (In Progress)${
+                    magicLink
+                        ? `\n\n👉 *Selesaikan & input sparepart (Tanpa Login, berlaku 1x pakai / 48 jam):*\n${magicLink}`
+                        : ""
+                }`;
+
+                await sendWhatsAppMessage({
+                    target: techDmTarget,
+                    message: dmMessage,
+                });
+
+                return NextResponse.json({
+                    status: "ticket_reassigned_via_mangga_dm",
+                    ticketId: targetTicket.id,
+                    dmTarget: techDmTarget,
+                    hasMagicLink: Boolean(magicLink),
+                });
             }
 
             // ============================================
