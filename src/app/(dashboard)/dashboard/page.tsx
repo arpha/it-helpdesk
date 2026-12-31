@@ -1,3 +1,5 @@
+import Link from "next/link";
+import { Tv } from "lucide-react";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getServerUnitScope } from "@/lib/unit-scope-server";
 import { UNIT_META } from "@/lib/unit-scope";
@@ -64,9 +66,22 @@ export default async function DashboardPage() {
                         {UNIT_META[unitScope].label} — {UNIT_META[unitScope].description}
                     </p>
                 </div>
-                <div className="flex items-center gap-2 text-xs text-muted-foreground bg-muted/50 px-3 py-1.5 rounded-lg border">
-                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                    <span>Sinkronisasi Data Terkini</span>
+                <div className="flex items-center gap-2.5 flex-wrap">
+                    {unitScope === "ipsrs" && (
+                        <Link
+                            href="/public/ipsrs-queue"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-700 dark:text-amber-300 border border-amber-500/30 text-xs font-semibold transition"
+                        >
+                            <Tv className="w-4 h-4" />
+                            <span>Buka Layar TV Antrian</span>
+                        </Link>
+                    )}
+                    <div className="flex items-center gap-2 text-xs text-muted-foreground bg-muted/50 px-3 py-1.5 rounded-lg border">
+                        <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                        <span>Sinkronisasi Data Terkini</span>
+                    </div>
                 </div>
             </div>
 
