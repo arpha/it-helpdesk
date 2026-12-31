@@ -29,6 +29,8 @@ import {
     FileStack,
     CalendarClock,
     Repeat,
+    Wrench,
+    Tag,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -57,6 +59,8 @@ import { useEffect, useState } from "react";
 import { UserMenu } from "./user-menu";
 import { useAuthStore } from "@/stores/auth-store";
 import { useSidebarPendingCounts } from "@/hooks/api/use-sidebar-pending-counts";
+import { useUnitScope } from "@/hooks/use-unit-scope";
+import { UNIT_META, UnitScope } from "@/lib/unit-scope";
 
 type MenuItem = {
     title: string;
@@ -166,6 +170,11 @@ const menuGroups: MenuGroup[] = [
                 href: "/master/server-logbook",
                 icon: ShieldCheck,
             },
+            {
+                title: "Kategori Tiket",
+                href: "/master/ticket-categories",
+                icon: Tag,
+            },
         ],
     },
     {
@@ -273,35 +282,117 @@ export function Sidebar() {
 
     const { user } = useAuthStore();
     const role = user?.role || "user";
+    const { unitScope, setUnitScope, canSwitch } = useUnitScope();
 
-    // Filter menu items and groups based on role
+    const UnitSwitcherBox = ({ collapsed }: { collapsed?: boolean }) => {
+        if (collapsed) {
+            return (
+                <div className="px-2 py-2 flex justify-center">
+                    <button
+                        type="button"
+                        onClick={() => canSwitch && setUnitScope(unitScope === "simrs" ? "ipsrs" : "simrs")}
+                        title={`Unit aktif: ${UNIT_META[unitScope].shortLabel}${canSwitch ? " (klik untuk ganti)" : ""}`}
+                        className={cn(
+                            "h-8 w-8 rounded-lg flex items-center justify-center text-xs font-bold border transition-colors",
+                            unitScope === "ipsrs"
+                                ? "bg-amber-500/15 text-amber-600 border-amber-500/30"
+                                : "bg-primary/15 text-primary border-primary/30",
+                            canSwitch ? "cursor-pointer hover:opacity-80" : "cursor-default"
+                        )}
+                    >
+                        {unitScope === "ipsrs" ? "IP" : "IT"}
+                    </button>
+                </div>
+            );
+        }
+
+        return (
+            <div className="px-3 pt-2.5 pb-1.5">
+                {canSwitch ? (
+                    <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-muted/70 border border-border/60">
+                        {(["simrs", "ipsrs"] as UnitScope[]).map((u) => {
+                            const active = unitScope === u;
+                            return (
+                                <button
+                                    key={u}
+                                    type="button"
+                                    onClick={() => setUnitScope(u)}
+                                    className={cn(
+                                        "flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg text-xs font-semibold transition-all cursor-pointer",
+                                        active
+                                            ? u === "ipsrs"
+                                                ? "bg-amber-500 text-white shadow-xs"
+                                                : "bg-primary text-primary-foreground shadow-xs"
+                                            : "text-muted-foreground hover:text-foreground"
+                                    )}
+                                >
+                                    {u === "ipsrs" ? (
+                                        <Wrench className="h-3.5 w-3.5" />
+                                    ) : (
+                                        <MonitorCog className="h-3.5 w-3.5" />
+                                    )}
+                                    <span>{u === "ipsrs" ? "IPSRS" : "SIMRS"}</span>
+                                </button>
+                            );
+                        })}
+                    </div>
+                ) : (
+                    <div
+                        className={cn(
+                            "flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold border",
+                            unitScope === "ipsrs"
+                                ? "bg-amber-500/10 text-amber-600 border-amber-500/30"
+                                : "bg-primary/10 text-primary border-primary/30"
+                        )}
+                    >
+                        {unitScope === "ipsrs" ? (
+                            <Wrench className="h-3.5 w-3.5 shrink-0" />
+                        ) : (
+                            <MonitorCog className="h-3.5 w-3.5 shrink-0" />
+                        )}
+                        <span className="truncate">{UNIT_META[unitScope].label}</span>
+                    </div>
+                )}
+            </div>
+        );
+    };
+
+    // Filter menu items and groups based on role & active unit_scope
     const filteredMenuItems = menuItems.filter(item => {
         if (role === "admin") return true;
         if (role === "user") {
             return item.href === "/dashboard";
         }
-        return true; // Default for staff_it and manager_it
+        return true;
     });
 
     const filteredMenuGroups = menuGroups.map(group => {
-        if (role === "admin") return group;
+        // Filter out IT-only menus when active unit is IPSRS
+        let items = group.items;
+        if (unitScope === "ipsrs") {
+            items = items.filter(
+                (item) =>
+                    item.href !== "/master/fingerprints" &&
+                    item.href !== "/master/server-logbook" &&
+                    item.href !== "/tools/convert"
+            );
+        }
 
         // Special case for "user" role
         if (role === "user") {
-            // Keep QR Generator in Helpdesk, keep SOP & Pedoman, hide other groups
             if (group.title === "Helpdesk") {
                 return {
                     ...group,
-                    items: group.items.filter(item => item.href === "/qr-generator")
+                    items: items.filter(item => item.href === "/qr-generator")
                 };
             }
             if (group.title === "Inventaris Laporan") {
-                return group;
+                return { ...group, items };
             }
-            return null; // Hide other groups
+            return null;
         }
 
-        return group;
+        return { ...group, items };
     }).filter(group => group !== null && group.items.length > 0) as MenuGroup[];
 
     const SidebarContent = () => (
@@ -531,10 +622,13 @@ export function Sidebar() {
                             </div>
                             <div className="flex flex-col text-left">
                                 <span className="text-base font-bold tracking-tight text-foreground leading-tight">SI-Mantap</span>
-                                <span className="text-[10px] text-muted-foreground font-medium tracking-wider uppercase">IT Helpdesk & Asset</span>
+                                <span className="text-[10px] text-muted-foreground font-medium tracking-wider uppercase">
+                                    {unitScope === "ipsrs" ? "IPSRS & Sarana RS" : "SIMRS & Asset IT"}
+                                </span>
                             </div>
                         </SheetTitle>
                     </SheetHeader>
+                    <UnitSwitcherBox />
                     <div className="flex-1 overflow-auto">
                         <SidebarContent />
                     </div>
@@ -570,7 +664,9 @@ export function Sidebar() {
                     {isOpen && (
                         <div className="flex flex-col overflow-hidden">
                             <span className="text-base font-bold tracking-tight text-foreground leading-tight">SI-Mantap</span>
-                            <span className="text-[10px] text-muted-foreground font-medium tracking-wider uppercase">IT Helpdesk & Asset</span>
+                            <span className="text-[10px] text-muted-foreground font-medium tracking-wider uppercase">
+                                {unitScope === "ipsrs" ? "IPSRS & Sarana RS" : "SIMRS & Asset IT"}
+                            </span>
                         </div>
                     )}
                 </div>
@@ -580,6 +676,8 @@ export function Sidebar() {
                     </Button>
                 )}
             </div>
+
+            <UnitSwitcherBox collapsed={!isOpen} />
 
             {/* Navigation */}
             <div className="flex-1 overflow-auto py-2">

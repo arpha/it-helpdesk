@@ -2,6 +2,8 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { createClient } from "@/lib/supabase/client";
+import { useUnitScope } from "@/hooks/use-unit-scope";
+import { UnitScope } from "@/lib/unit-scope";
 
 export type AssetMaintenance = {
     id: string;
@@ -26,6 +28,7 @@ type UseMaintenanceParams = {
     limit: number;
     assetId?: string;
     search?: string;
+    unitScope?: UnitScope;
 };
 
 type MaintenanceResult = {
@@ -36,7 +39,7 @@ type MaintenanceResult = {
 
 async function fetchMaintenance(params: UseMaintenanceParams): Promise<MaintenanceResult> {
     const supabase = createClient();
-    const { page, limit, assetId, search } = params;
+    const { page, limit, assetId, search, unitScope = "simrs" } = params;
     const from = (page - 1) * limit;
     const to = from + limit - 1;
 
@@ -48,7 +51,8 @@ async function fetchMaintenance(params: UseMaintenanceParams): Promise<Maintenan
             assets!inner(name, asset_code)
         `,
             { count: "exact" }
-        );
+        )
+        .eq("unit_scope", unitScope);
 
     if (assetId) {
         query = query.eq("asset_id", assetId);
@@ -74,9 +78,11 @@ async function fetchMaintenance(params: UseMaintenanceParams): Promise<Maintenan
 }
 
 export function useAssetMaintenance(params: UseMaintenanceParams) {
+    const { unitScope: activeUnit } = useUnitScope();
+    const unitScope = params.unitScope || activeUnit;
     return useQuery({
-        queryKey: ["asset-maintenance", params.page, params.limit, params.assetId, params.search],
-        queryFn: () => fetchMaintenance(params),
+        queryKey: ["asset-maintenance", unitScope, params.page, params.limit, params.assetId, params.search],
+        queryFn: () => fetchMaintenance({ ...params, unitScope }),
     });
 }
 

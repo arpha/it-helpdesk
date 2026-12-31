@@ -24,6 +24,12 @@ const CATEGORY_COLORS: Record<string, string> = {
     software: "#7c3aed",
     network: "#059669",
     data: "#d97706",
+    listrik: "#d97706",
+    hvac: "#2563eb",
+    plumbing: "#0891b2",
+    sipil: "#475569",
+    gas_medis: "#dc2626",
+    sarana_lain: "#059669",
 };
 
 const PRIORITY_READABLE: Record<string, { label: string; color: string; bg: string }> = {
@@ -82,6 +88,13 @@ export default function ExecutiveReportPrint({ report, preparedBy }: Props) {
 
     const { summary, by_category, by_priority, by_technician, by_location, by_asset, parts_usage, daily_trend, tickets } =
         report;
+
+    const isIpsrs = report.unit_scope === "ipsrs";
+    const unitTitle = isIpsrs ? "IPSRS (Sarana & Prasarana RS)" : "SIMRS / IT Helpdesk";
+    const readableCatMap: Record<string, string> = { ...CATEGORY_READABLE };
+    by_category.forEach((c) => {
+        readableCatMap[c.category] = c.label;
+    });
 
     const topCategory = [...by_category].sort((a, b) => b.total - a.total)[0];
     const topLocation = by_location[0];
@@ -154,10 +167,10 @@ export default function ExecutiveReportPrint({ report, preparedBy }: Props) {
                     <div>
                         <div className="flex items-center gap-2 text-blue-700 font-semibold text-xs uppercase tracking-wider mb-1">
                             <FileText className="h-4 w-4" />
-                            Laporan Eksekutif Layanan IT Helpdesk (SI-Mantap)
+                            Laporan Eksekutif Layanan {unitTitle} (SI-Mantap)
                         </div>
                         <h1 className="text-2xl font-bold text-slate-900 leading-tight">
-                            Laporan Kinerja &amp; Penanganan Kendala IT
+                            Laporan Kinerja &amp; Penanganan Kendala {isIpsrs ? "IPSRS" : "IT"}
                         </h1>
                         <p className="text-sm text-slate-600 mt-1">
                             Periode:{" "}
@@ -170,7 +183,7 @@ export default function ExecutiveReportPrint({ report, preparedBy }: Props) {
                         <p>
                             Cakupan:{" "}
                             <span className="font-semibold text-slate-900">
-                                {CATEGORY_READABLE[report.filters.category || "all"] || report.filters.category}
+                                {readableCatMap[report.filters.category || "all"] || report.filters.category}
                             </span>
                         </p>
                         <p>Dicetak pada: {formatDateTimeShort(new Date().toISOString())} WIB</p>

@@ -2,13 +2,15 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createTicket } from "@/app/(dashboard)/tickets/actions";
+import { getServerUnitScope } from "@/lib/unit-scope-server";
+import { UnitScope } from "@/lib/unit-scope";
 
 export const dynamic = "force-dynamic";
 
 const VALID_CATEGORIES = ["hardware", "software", "data", "network"] as const;
 const VALID_PRIORITIES = ["low", "medium", "high", "urgent"] as const;
 
-type TicketCategory = (typeof VALID_CATEGORIES)[number];
+type TicketCategory = string;
 type TicketPriority = (typeof VALID_PRIORITIES)[number];
 
 interface ProfileRow {
@@ -493,12 +495,36 @@ function selectCandidateContext(
     };
 }
 
-function sanitizeCategory(raw: string | undefined, transcript: string): TicketCategory {
+function sanitizeCategory(
+    raw: string | undefined,
+    transcript: string,
+    allowedSlugs?: string[]
+): TicketCategory {
     const val = (raw || "").toLowerCase().trim();
-    if (VALID_CATEGORIES.includes(val as TicketCategory)) {
-        return val as TicketCategory;
+    if (allowedSlugs && allowedSlugs.length > 0) {
+        if (allowedSlugs.includes(val)) return val;
+    } else if (VALID_CATEGORIES.includes(val as (typeof VALID_CATEGORIES)[number])) {
+        return val;
     }
     const q = transcript.toLowerCase();
+    if (allowedSlugs && allowedSlugs.length > 0 && !allowedSlugs.includes("hardware")) {
+        if (/(listrik|lampu|saklar|stop kontak|panel|mcb|genset|kabel listrik)/.test(q) && allowedSlugs.includes("listrik")) {
+            return "listrik";
+        }
+        if (/(\bac\b|pendingin|hvac|suhu|chiller|exhaust|kipas)/.test(q) && allowedSlugs.includes("hvac")) {
+            return "hvac";
+        }
+        if (/(air|pipa|kran|bocor|toilet|closet|wastafel|saluran|pompa|plumbing)/.test(q) && allowedSlugs.includes("plumbing")) {
+            return "plumbing";
+        }
+        if (/(gas medis|oksigen|o2|vacuum|suction)/.test(q) && allowedSlugs.includes("gas_medis")) {
+            return "gas_medis";
+        }
+        if (/(pintu|jendela|atap|plafon|keramik|tembok|cat|meja|kursi|sipil)/.test(q) && allowedSlugs.includes("sipil")) {
+            return "sipil";
+        }
+        return allowedSlugs[0];
+    }
     if (
         /(printer|pita|tinta|toner|paper jam|ngeprit|ngeprint|\bprint\b|cetak|laptop|komputer|\bpc\b|monitor|layar|keyboard|mouse|scanner|ups|fingerprint|hardware)/.test(
             q
@@ -569,10 +595,21 @@ async function extractTicketWithAI(params: {
     profiles: ProfileRow[];
     locations: LocationRow[];
     assets: AssetRow[];
+    unitScope: UnitScope;
+    categories: Array<{ slug: string; name: string }>;
 }): Promise<AIExtractionResult> {
-    const { transcript, profiles, locations, assets } = params;
+    const { transcript, profiles, locations, assets, unitScope, categories } = params;
     const { exactCodeMatch, candidateAssets, candidateProfiles, candidateLocations } =
         selectCandidateContext(transcript, profiles, locations, assets);
+
+    const allowedCategorySlugs = categories.map((c) => c.slug);
+    const categoryRulesText =
+        categories.length > 0
+            ? categories.map((c) => `- "${c.slug}": ${c.name}`).join("\n")
+            : `- "hardware": perangkat fisik (printer, PC/laptop, monitor, scanner, UPS, fingerprint)
+- "software": aplikasi error/hang, SIMRS, SEP, Windows, Office, login
+- "network": WiFi putus, internet lambat/mati, LAN, router, switch
+- "data": backup, restore, database, ekspor/impor data`;
 
     const assetsListText =
         candidateAssets.length > 0
@@ -602,11 +639,8 @@ KOREKSI TRANSKRIP SUARA:
 - Transkrip suara kadang salah dengar huruf/istilah teknis (contoh: "LG-310" atau "LV-310" padahal di KANDIDAT ASET tertulis "LQ-310", atau "sim rs" -> "SIMRS", "epson" -> "Epson").
 - Jika pada KANDIDAT ASET atau KANDIDAT LOKASI/PEGAWAI ada nama resmi yang jelas dimaksudkan oleh pelapor, perbaiki penulisan pada "corrected_transcript", "title", dan "description".
 
-ATURAN KATEGORI (pilih TEPAT SATU):
-- "hardware": perangkat fisik (printer, pita/tinta/toner habis, paper jam, PC/laptop mati, monitor, keyboard, mouse, scanner, UPS, fingerprint).
-- "software": aplikasi error/hang, SIMRS, SEP, Windows, Office, login/lupa password, install/update aplikasi.
-- "network": WiFi putus, internet lambat/mati, LAN, kabel jaringan, router, switch, IP conflict.
-- "data": backup, restore, database, ekspor/impor data, file hilang/korup.
+ATURAN KATEGORI (pilih TEPAT SATU slug di bawah):
+${categoryRulesText}
 
 ATURAN PRIORITAS SLA (pilih TEPAT SATU):
 - "urgent" (<= 4 jam): layanan pasien/operasional lumpuh total, server/SIMRS down, atau disebut darurat/urgent/sekarang juga.
@@ -819,7 +853,7 @@ BALAS HANYA DENGAN JSON VALID TANPA TEKS TAMBAHAN:
         corrected_transcript: correctedTranscript,
         title: cleanTitle.slice(0, 120),
         description: `${cleanDescription}${spokenRequesterNote}\n\n[Dibuat otomatis via Voice AI — Transkrip: "${correctedTranscript}"]`,
-        category: sanitizeCategory(parsed?.category, correctedTranscript),
+        category: sanitizeCategory(parsed?.category, correctedTranscript, allowedCategorySlugs),
         priority: sanitizePriority(parsed?.priority, correctedTranscript),
         requester_id: finalRequesterId,
         requester_name: parsed?.requester_name || null,
@@ -846,9 +880,11 @@ export async function POST(request: NextRequest) {
             );
         }
 
-        // Ambil data kandidat aktif dulu agar bisa dipakai untuk memperkaya prompt Whisper & pencocokan AI
+        const { unitScope } = await getServerUnitScope();
+
+        // Ambil data kandidat aktif sesuai unit_scope agar memperkaya prompt Whisper & pencocokan AI
         const adminSupabase = createAdminClient();
-        const [profilesRes, locationsRes, assetsRes] = await Promise.all([
+        const [profilesRes, locationsRes, assetsRes, categoriesRes] = await Promise.all([
             adminSupabase
                 .from("profiles")
                 .select("id, full_name, username")
@@ -857,7 +893,14 @@ export async function POST(request: NextRequest) {
             adminSupabase
                 .from("assets")
                 .select("id, asset_code, name, serial_number, location, location_id, assigned_to, status")
+                .eq("unit_scope", unitScope)
                 .not("status", "in", "(damage,disposed)"),
+            adminSupabase
+                .from("ticket_categories")
+                .select("slug, name")
+                .eq("unit_scope", unitScope)
+                .eq("is_active", true)
+                .order("sort_order", { ascending: true }),
         ]);
 
         if (profilesRes.error) console.error("Voice ticket profiles query error:", profilesRes.error);
@@ -867,6 +910,7 @@ export async function POST(request: NextRequest) {
         const profiles = (profilesRes.data || []) as ProfileRow[];
         const locations = (locationsRes.data || []) as LocationRow[];
         const assets = (assetsRes.data || []) as AssetRow[];
+        const unitCategories = (categoriesRes.data || []) as Array<{ slug: string; name: string }>;
 
         const contentType = request.headers.get("content-type") || "";
         let transcript = "";
@@ -911,6 +955,8 @@ export async function POST(request: NextRequest) {
             profiles,
             locations,
             assets,
+            unitScope,
+            categories: unitCategories,
         });
 
         const matchedAsset = extracted.asset_id
@@ -927,6 +973,7 @@ export async function POST(request: NextRequest) {
             location_id: resolvedLocationId,
             asset_id: extracted.asset_id || undefined,
             requester_id: extracted.requester_id || undefined,
+            unit_scope: unitScope,
         });
 
         if (!createResult.success || !createResult.id) {

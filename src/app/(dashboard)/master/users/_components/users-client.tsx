@@ -52,16 +52,20 @@ const roleColors: Record<string, string> = {
     user: "bg-blue-500/10 text-blue-500 hover:bg-blue-500/20",
     staff_it: "bg-green-500/10 text-green-500 hover:bg-green-500/20",
     manager_it: "bg-purple-500/10 text-purple-500 hover:bg-purple-500/20",
+    staff_ipsrs: "bg-amber-500/10 text-amber-600 hover:bg-amber-500/20",
+    manager_ipsrs: "bg-orange-500/10 text-orange-600 hover:bg-orange-500/20",
 };
 
 const roleLabels: Record<string, string> = {
     admin: "Admin",
     user: "User",
-    staff_it: "Staff IT",
-    manager_it: "Manager IT",
+    staff_it: "Staff IT (SIMRS)",
+    manager_it: "Manager IT (SIMRS)",
+    staff_ipsrs: "Staff IPSRS",
+    manager_ipsrs: "Manager IPSRS",
 };
 
-const roles = ["admin", "user", "staff_it", "manager_it"] as const;
+const roles = ["admin", "user", "staff_it", "manager_it", "staff_ipsrs", "manager_ipsrs"] as const;
 
 function getInitials(name: string): string {
     return name

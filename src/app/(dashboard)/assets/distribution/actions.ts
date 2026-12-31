@@ -2,6 +2,7 @@
 
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
+import { getServerUnitScope } from "@/lib/unit-scope-server";
 import { revalidatePath } from "next/cache";
 
 type CreateDistributionInput = {
@@ -59,6 +60,7 @@ export async function createDistribution(input: CreateDistributionInput): Promis
             return { success: false, error: "Pilih minimal 1 asset" };
         }
 
+        const { unitScope } = await getServerUnitScope();
         // Create distribution (without document number - generated on print)
         const { data: distribution, error: distError } = await supabase
             .from("asset_distributions")
@@ -67,6 +69,7 @@ export async function createDistribution(input: CreateDistributionInput): Promis
                 receiver_id: input.receiver_id,
                 notes: input.notes || null,
                 status: "draft",
+                unit_scope: unitScope,
                 created_by: user.id,
             })
             .select("id")

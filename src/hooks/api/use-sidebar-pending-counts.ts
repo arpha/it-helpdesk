@@ -3,12 +3,14 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createClient } from "@/lib/supabase/client";
 import { useEffect } from "react";
+import { useUnitScope } from "@/hooks/use-unit-scope";
 
 export type SidebarPendingCounts = Record<string, number>;
 
 export function useSidebarPendingCounts() {
     const supabase = createClient();
     const queryClient = useQueryClient();
+    const { unitScope } = useUnitScope();
 
     // Listen to real-time changes on tables that affect approval / pending badges
     useEffect(() => {
@@ -57,7 +59,7 @@ export function useSidebarPendingCounts() {
     }, [supabase, queryClient]);
 
     return useQuery<SidebarPendingCounts>({
-        queryKey: ["sidebar-pending-counts"],
+        queryKey: ["sidebar-pending-counts", unitScope],
         queryFn: async () => {
             try {
                 const dueThreshold = new Date();
@@ -77,26 +79,31 @@ export function useSidebarPendingCounts() {
                     supabase
                         .from("atk_requests")
                         .select("*", { count: "exact", head: true })
+                        .eq("unit_scope", unitScope)
                         .in("status", ["pending", "approved"]),
                     // Asset Borrowings: belum selesai / belum dikembalikan
                     supabase
                         .from("asset_borrowings")
                         .select("*", { count: "exact", head: true })
+                        .eq("unit_scope", unitScope)
                         .in("status", ["pending", "approved", "borrowed"]),
                     // Asset Distributions: belum completed
                     supabase
                         .from("asset_distributions")
                         .select("*", { count: "exact", head: true })
+                        .eq("unit_scope", unitScope)
                         .in("status", ["draft", "pending"]),
                     // Helpdesk Tickets: belum selesai (open / in progress)
                     supabase
                         .from("tickets")
                         .select("*", { count: "exact", head: true })
+                        .eq("unit_scope", unitScope)
                         .in("status", ["open", "in_progress"]),
                     // Inventaris Laporan: belum selesai & mendekati/melewati deadline (<= 7 hari)
                     supabase
                         .from("reports")
                         .select("*", { count: "exact", head: true })
+                        .eq("unit_scope", unitScope)
                         .in("status", ["pending", "draft", "revision", "overdue"])
                         .lte("deadline", dueThresholdStr),
                 ]);

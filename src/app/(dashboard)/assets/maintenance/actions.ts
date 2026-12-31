@@ -2,6 +2,7 @@
 
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
+import { getServerUnitScope } from "@/lib/unit-scope-server";
 import { revalidatePath } from "next/cache";
 
 type CreateMaintenanceInput = {
@@ -35,6 +36,7 @@ export async function createMaintenance(input: CreateMaintenanceInput): Promise<
             return { success: false, error: "Not authenticated" };
         }
 
+        const { unitScope } = await getServerUnitScope();
         const { data, error } = await supabase
             .from("asset_maintenance")
             .insert({
@@ -46,6 +48,7 @@ export async function createMaintenance(input: CreateMaintenanceInput): Promise<
                 performed_at: input.performed_at || null,
                 next_maintenance: input.next_maintenance || null,
                 notes: input.notes || null,
+                unit_scope: unitScope,
                 created_by: user.id,
             })
             .select("id")

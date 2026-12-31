@@ -2,6 +2,8 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { createClient } from "@/lib/supabase/client";
+import { useUnitScope } from "@/hooks/use-unit-scope";
+import { UnitScope } from "@/lib/unit-scope";
 
 export type AssetBorrowing = {
     id: string;
@@ -44,6 +46,7 @@ type UseBorrowingsParams = {
     page: number;
     limit: number;
     status?: string;
+    unitScope?: UnitScope;
 };
 
 type BorrowingsResult = {
@@ -54,7 +57,7 @@ type BorrowingsResult = {
 
 async function fetchBorrowings(params: UseBorrowingsParams): Promise<BorrowingsResult> {
     const supabase = createClient();
-    const { page, limit, status } = params;
+    const { page, limit, status, unitScope = "simrs" } = params;
     const from = (page - 1) * limit;
     const to = from + limit - 1;
 
@@ -70,7 +73,8 @@ async function fetchBorrowings(params: UseBorrowingsParams): Promise<BorrowingsR
             approver:profiles!asset_borrowings_approved_by_fkey(full_name)
         `,
             { count: "exact" }
-        );
+        )
+        .eq("unit_scope", unitScope);
 
     if (status && status !== "all") {
         query = query.eq("status", status);
@@ -92,9 +96,11 @@ async function fetchBorrowings(params: UseBorrowingsParams): Promise<BorrowingsR
 }
 
 export function useAssetBorrowings(params: UseBorrowingsParams) {
+    const { unitScope: activeUnit } = useUnitScope();
+    const unitScope = params.unitScope || activeUnit;
     return useQuery({
-        queryKey: ["asset-borrowings", params.page, params.limit, params.status],
-        queryFn: () => fetchBorrowings(params),
+        queryKey: ["asset-borrowings", unitScope, params.page, params.limit, params.status],
+        queryFn: () => fetchBorrowings({ ...params, unitScope }),
     });
 }
 

@@ -2,6 +2,7 @@
 
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
+import { getServerUnitScope } from "@/lib/unit-scope-server";
 import { revalidatePath } from "next/cache";
 import { sendWhatsAppMessage, formatPhoneNumber } from "@/lib/fonnte/client";
 
@@ -73,6 +74,7 @@ export async function createRequest(input: CreateRequestInput): Promise<ActionRe
             return { success: false, error: "Not authenticated" };
         }
 
+        const { unitScope } = await getServerUnitScope();
         // Use provided requester_id or fallback to logged in user
         const requesterId = input.requester_id || user.id;
 
@@ -84,6 +86,7 @@ export async function createRequest(input: CreateRequestInput): Promise<ActionRe
                 location_id: input.location_id || null,
                 notes: input.notes || null,
                 status: "pending",
+                unit_scope: unitScope,
             })
             .select("id")
             .single();

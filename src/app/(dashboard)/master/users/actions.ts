@@ -3,12 +3,14 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { revalidatePath } from "next/cache";
 
+type StaffRole = "admin" | "user" | "staff_it" | "manager_it" | "staff_ipsrs" | "manager_ipsrs";
+
 type CreateUserInput = {
     email: string;
     password: string;
     username: string;
     full_name: string;
-    role: "admin" | "user" | "staff_it" | "manager_it";
+    role: StaffRole;
     avatar_url?: string | null;
     whatsapp_phone?: string | null;
 };
@@ -17,7 +19,7 @@ type UpdateUserInput = {
     id: string;
     username?: string;
     full_name: string;
-    role: "admin" | "user" | "staff_it" | "manager_it";
+    role: StaffRole;
     avatar_url?: string | null;
     whatsapp_phone?: string | null;
 };
@@ -301,9 +303,9 @@ export async function bulkImportUsers(items: ImportUserInput[]): Promise<BulkImp
             }
 
             // Determine role
-            const validRoles = ["admin", "user", "staff_it", "manager_it"];
+            const validRoles = ["admin", "user", "staff_it", "manager_it", "staff_ipsrs", "manager_ipsrs"];
             const role = validRoles.includes(item.role?.toLowerCase() || "")
-                ? item.role!.toLowerCase() as "admin" | "user" | "staff_it" | "manager_it"
+                ? item.role!.toLowerCase() as StaffRole
                 : "user";
 
             // Create user in auth.users
@@ -446,9 +448,9 @@ export async function importUsersBatch(
             }
 
             // Determine role
-            const validRoles = ["admin", "user", "staff_it", "manager_it"];
+            const validRoles = ["admin", "user", "staff_it", "manager_it", "staff_ipsrs", "manager_ipsrs"];
             const role = validRoles.includes(item.role?.toLowerCase() || "")
-                ? item.role!.toLowerCase() as "admin" | "user" | "staff_it" | "manager_it"
+                ? item.role!.toLowerCase() as StaffRole
                 : "user";
 
 

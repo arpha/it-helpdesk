@@ -2,6 +2,7 @@
 
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createClient } from "@/lib/supabase/client";
+import { useUnitScope } from "@/hooks/use-unit-scope";
 import type {
     Report,
     ReportCategory,
@@ -74,8 +75,9 @@ export const reportKeys = {
 };
 
 export function useReports(params?: ReportFilterParams) {
+    const { unitScope } = useUnitScope();
     return useQuery({
-        queryKey: reportKeys.list(params),
+        queryKey: [...reportKeys.list(params), unitScope],
         placeholderData: keepPreviousData,
         staleTime: 1000 * 60, // 1 menit
         queryFn: async () => {
@@ -88,7 +90,8 @@ export function useReports(params?: ReportFilterParams) {
 
             let query = supabase
                 .from("reports")
-                .select(REPORT_LIST_SELECT, { count: "exact" });
+                .select(REPORT_LIST_SELECT, { count: "exact" })
+                .eq("unit_scope", unitScope);
 
             if (params?.search && params.search.trim()) {
                 const q = params.search.trim();
@@ -188,14 +191,16 @@ export function useReportDetail(id: string | null) {
 }
 
 export function useReportStats() {
+    const { unitScope } = useUnitScope();
     return useQuery<ReportStats>({
-        queryKey: reportKeys.stats(),
+        queryKey: [...reportKeys.stats(), unitScope],
         staleTime: 1000 * 60, // 1 menit
         queryFn: async () => {
             const supabase = createClient();
             const { data, error } = await supabase
                 .from("reports")
-                .select("status, deadline");
+                .select("status, deadline")
+                .eq("unit_scope", unitScope);
 
             if (error) {
                 throw new Error(error.message || "Gagal memuat statistik laporan");
@@ -244,14 +249,16 @@ export function useReportStats() {
 }
 
 export function useReportCategories() {
+    const { unitScope } = useUnitScope();
     return useQuery<ReportCategory[]>({
-        queryKey: reportKeys.categories(),
+        queryKey: [...reportKeys.categories(), unitScope],
         staleTime: 1000 * 60 * 10, // 10 menit (jarang berubah)
         queryFn: async () => {
             const supabase = createClient();
             const { data, error } = await supabase
                 .from("report_categories")
                 .select("*")
+                .eq("unit_scope", unitScope)
                 .order("name", { ascending: true });
 
             if (error) {
@@ -263,8 +270,9 @@ export function useReportCategories() {
 }
 
 export function useReportsByDeadline(year: number, month: number) {
+    const { unitScope } = useUnitScope();
     return useQuery<Report[]>({
-        queryKey: reportKeys.calendar(year, month),
+        queryKey: [...reportKeys.calendar(year, month), unitScope],
         placeholderData: keepPreviousData,
         staleTime: 1000 * 60, // 1 menit
         queryFn: async () => {
@@ -276,6 +284,7 @@ export function useReportsByDeadline(year: number, month: number) {
             const { data, error } = await supabase
                 .from("reports")
                 .select(REPORT_LIST_SELECT)
+                .eq("unit_scope", unitScope)
                 .gte("deadline", startStr)
                 .lte("deadline", endStr)
                 .order("deadline", { ascending: true })
@@ -290,14 +299,16 @@ export function useReportsByDeadline(year: number, month: number) {
 }
 
 export function useReportSchedules() {
+    const { unitScope } = useUnitScope();
     return useQuery<ReportSchedule[]>({
-        queryKey: reportKeys.schedules(),
+        queryKey: [...reportKeys.schedules(), unitScope],
         staleTime: 1000 * 60, // 1 menit
         queryFn: async () => {
             const supabase = createClient();
             const { data, error } = await supabase
                 .from("report_schedules")
                 .select(SCHEDULE_SELECT)
+                .eq("unit_scope", unitScope)
                 .order("is_active", { ascending: false })
                 .order("created_at", { ascending: false });
 

@@ -7,7 +7,8 @@ export type UserProfile = {
     id: string;
     username: string | null;
     full_name: string | null;
-    role: "admin" | "user" | "staff_it" | "manager_it";
+    role: "admin" | "user" | "staff_it" | "manager_it" | "staff_ipsrs" | "manager_ipsrs";
+    unit_scope?: "simrs" | "ipsrs" | null;
     avatar_url: string | null;
     whatsapp_phone: string | null;
     is_active: boolean;

@@ -1,6 +1,8 @@
 "use server";
 
 import { createAdminClient } from "@/lib/supabase/admin";
+import { getServerUnitScope } from "@/lib/unit-scope-server";
+import { getTechnicianRolesForUnit, UnitScope } from "@/lib/unit-scope";
 
 export type TicketReportFilters = {
     startDate: string; // YYYY-MM-DD
@@ -17,7 +19,7 @@ export type TicketReportItem = {
     short_code: string;
     title: string;
     description: string | null;
-    category: "hardware" | "software" | "data" | "network";
+    category: string;
     priority: "low" | "medium" | "high" | "urgent";
     status: "draft" | "open" | "in_progress" | "resolved" | "closed";
     created_at: string;
@@ -114,6 +116,7 @@ export type DailyTrendPoint = {
 };
 
 export type ComprehensiveTicketReport = {
+    unit_scope: UnitScope;
     filters: TicketReportFilters;
     summary: {
         total_tickets: number;
@@ -177,7 +180,7 @@ type RawTicketRow = {
     id: string;
     title: string;
     description: string | null;
-    category: "hardware" | "software" | "data" | "network";
+    category: string;
     priority: "low" | "medium" | "high" | "urgent";
     status: "draft" | "open" | "in_progress" | "resolved" | "closed";
     created_at: string;
@@ -203,11 +206,13 @@ type RawTicketRow = {
 
 export async function getTicketReportFilterOptions() {
     const supabase = createAdminClient();
+    const { unitScope } = await getServerUnitScope();
+    const techRoles = getTechnicianRolesForUnit(unitScope);
     const [{ data: technicians }, { data: locations }] = await Promise.all([
         supabase
             .from("profiles")
             .select("id, full_name, username, role")
-            .in("role", ["admin", "staff_it"])
+            .in("role", techRoles)
             .neq("is_active", false)
             .order("full_name", { ascending: true }),
         supabase
@@ -229,9 +234,16 @@ export async function getComprehensiveTicketReport(
     filters: TicketReportFilters
 ): Promise<ComprehensiveTicketReport> {
     const supabase = createAdminClient();
+    const { unitScope } = await getServerUnitScope();
 
     const startIso = `${filters.startDate}T00:00:00+07:00`;
     const endIso = `${filters.endDate}T23:59:59.999+07:00`;
+
+    const { data: dynamicCategories } = await supabase
+        .from("ticket_categories")
+        .select("slug, name")
+        .eq("unit_scope", unitScope)
+        .order("sort_order", { ascending: true });
 
     const selectClause = `
         id,
@@ -265,6 +277,7 @@ export async function getComprehensiveTicketReport(
         let query = supabase
             .from("tickets")
             .select(selectClause)
+            .eq("unit_scope", unitScope)
             .gte("created_at", startIso)
             .lte("created_at", endIso)
             .order("created_at", { ascending: false })
@@ -304,7 +317,23 @@ export async function getComprehensiveTicketReport(
     const tickets: TicketReportItem[] = [];
 
     // Aggregation containers
-    const categoryOrder = ["hardware", "software", "network", "data"];
+    const categoryLabels: Record<string, string> = { ...CATEGORY_LABELS };
+    const categoryOrder: string[] = [];
+    for (const dc of dynamicCategories || []) {
+        categoryLabels[dc.slug] = dc.name;
+        if (!categoryOrder.includes(dc.slug)) {
+            categoryOrder.push(dc.slug);
+        }
+    }
+    if (categoryOrder.length === 0) {
+        categoryOrder.push(...["hardware", "software", "network", "data"]);
+    }
+    for (const r of allRows) {
+        if (r.category && !categoryOrder.includes(r.category)) {
+            categoryOrder.push(r.category);
+        }
+    }
+
     const catMap = new Map<
         string,
         {
@@ -614,7 +643,7 @@ export async function getComprehensiveTicketReport(
         const done = b.resolved + b.closed;
         return {
             category: cat,
-            label: CATEGORY_LABELS[cat] || cat,
+            label: categoryLabels[cat] || cat,
             total: b.total,
             open: b.open,
             in_progress: b.in_progress,
@@ -680,6 +709,7 @@ export async function getComprehensiveTicketReport(
         }));
 
     return {
+        unit_scope: unitScope,
         filters,
         summary: {
             total_tickets: totalTickets,

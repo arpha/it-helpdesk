@@ -2,6 +2,7 @@
 
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
+import { getServerUnitScope } from "@/lib/unit-scope-server";
 import { revalidatePath } from "next/cache";
 
 type CreateAssetInput = {
@@ -77,6 +78,8 @@ export async function createAsset(input: CreateAssetInput): Promise<ActionResult
             return { success: false, error: "Not authenticated" };
         }
 
+        const { unitScope } = await getServerUnitScope();
+
         const { data, error } = await supabase
             .from("assets")
             .insert({
@@ -98,6 +101,7 @@ export async function createAsset(input: CreateAssetInput): Promise<ActionResult
                 specifications: input.specifications || {},
                 is_borrowable: input.is_borrowable || false,
                 barcode_status: input.barcode_status || "not_printed",
+                unit_scope: unitScope,
                 created_by: user.id,
             })
             .select("id")
@@ -331,8 +335,10 @@ export async function uploadAssetImage(formData: FormData): Promise<ActionResult
 // Generate next asset code
 export async function generateAssetCode(categoryPrefix: string): Promise<string> {
     const supabase = createAdminClient();
+    const { unitScope } = await getServerUnitScope();
+    const resolvedPrefix = unitScope === "ipsrs" && categoryPrefix === "AST" ? "IPSRS" : categoryPrefix;
     const year = new Date().getFullYear();
-    const prefix = `${categoryPrefix}-${year}`;
+    const prefix = `${resolvedPrefix}-${year}`;
 
     const { data } = await supabase
         .from("assets")
@@ -479,9 +485,10 @@ export async function getAllAssetIds(filters: {
     barcodeStatus?: string;
 }): Promise<string[]> {
     const supabase = createAdminClient();
+    const { unitScope } = await getServerUnitScope();
     const { search, status, categoryId, barcodeStatus } = filters;
 
-    let query = supabase.from("assets").select("id");
+    let query = supabase.from("assets").select("id").eq("unit_scope", unitScope);
 
     if (search) {
         const terms = search.trim().split(/\s+/);
@@ -529,6 +536,7 @@ export async function getAllAssetsForExport(filters: {
     barcodeStatus?: string;
 }): Promise<any[]> {
     const supabase = createAdminClient();
+    const { unitScope } = await getServerUnitScope();
     const { search, status, categoryId, barcodeStatus } = filters;
 
     // Cache location IDs matching search terms to avoid re-querying in pagination loop
@@ -571,7 +579,8 @@ export async function getAllAssetsForExport(filters: {
     while (hasMore) {
         let query = supabase
             .from("assets")
-            .select(selectFields);
+            .select(selectFields)
+            .eq("unit_scope", unitScope);
 
         if (searchTerms.length > 0) {
             for (const term of searchTerms) {

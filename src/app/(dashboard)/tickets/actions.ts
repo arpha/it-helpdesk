@@ -2,6 +2,8 @@
 
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
+import { getServerUnitScope } from "@/lib/unit-scope-server";
+import { getTechnicianRolesForUnit, resolveEffectiveUnit, UnitScope } from "@/lib/unit-scope";
 import { revalidatePath } from "next/cache";
 
 type CreateTicketInput = {
@@ -12,6 +14,7 @@ type CreateTicketInput = {
     location_id?: string;
     asset_id?: string;
     requester_id?: string; // ID pelapor (jika admin buat untuk orang lain)
+    unit_scope?: UnitScope;
 };
 
 type UpdateTicketInput = {
@@ -42,25 +45,27 @@ type ActionResult = {
     id?: string;
 };
 
-// Get technician using Round Robin (giliran berdasarkan tugas terakhir)
-async function getRoundRobinTechnician(): Promise<string | null> {
+// Get technician using Round Robin (giliran berdasarkan tugas terakhir) per unit_scope
+async function getRoundRobinTechnician(unitScope: UnitScope): Promise<string | null> {
     const supabase = createAdminClient();
+    const techRoles = getTechnicianRolesForUnit(unitScope);
 
-    // Get all active technicians (staff_it and admin)
+    // Get all active technicians for the target unit
     const { data: technicians } = await supabase
         .from("profiles")
         .select("id")
-        .in("role", ["staff_it", "admin"])
+        .in("role", techRoles)
         .neq("is_active", false);
 
     if (!technicians || technicians.length === 0) {
         return null;
     }
 
-    // Get last assigned tickets to determine order
+    // Get last assigned tickets in this unit to determine order
     const { data: lastAssignedTickets } = await supabase
         .from("tickets")
         .select("assigned_to, created_at")
+        .eq("unit_scope", unitScope)
         .not("assigned_to", "is", null)
         .order("created_at", { ascending: false })
         .limit(100);
@@ -101,6 +106,9 @@ export async function createTicket(input: CreateTicketInput): Promise<ActionResu
             return { success: false, error: "Sesi telah berakhir atau Anda belum login" };
         }
 
+        const { unitScope: serverUnit, role } = await getServerUnitScope();
+        const effectiveUnit = resolveEffectiveUnit(role, input.unit_scope || serverUnit);
+
         // Get user's location
         const { data: profile } = await supabase
             .from("profiles")
@@ -108,8 +116,8 @@ export async function createTicket(input: CreateTicketInput): Promise<ActionResu
             .eq("id", user.id)
             .single();
 
-        // Get technician using Round Robin (giliran)
-        const assigneeId = await getRoundRobinTechnician();
+        // Get technician using Round Robin (giliran) in this unit
+        const assigneeId = await getRoundRobinTechnician(effectiveUnit);
 
         // Get requester's profile for location fallback
         const requesterId = input.requester_id || null;
@@ -129,6 +137,7 @@ export async function createTicket(input: CreateTicketInput): Promise<ActionResu
                 category: input.category,
                 priority: input.priority,
                 status: assigneeId ? "in_progress" : "open",
+                unit_scope: effectiveUnit,
                 created_by: user.id, // Siapa yang input
                 requester_id: requesterId, // Siapa pelapor (null jika sama dengan created_by)
                 assigned_to: assigneeId,

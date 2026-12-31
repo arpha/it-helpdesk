@@ -2,6 +2,7 @@
 
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
+import { getServerUnitScope } from "@/lib/unit-scope-server";
 import { revalidatePath } from "next/cache";
 
 type CreateCategoryInput = {
@@ -24,12 +25,14 @@ type ActionResult = {
 export async function createAssetCategory(input: CreateCategoryInput): Promise<ActionResult> {
     try {
         const supabase = createAdminClient();
+        const { unitScope } = await getServerUnitScope();
 
         const { data, error } = await supabase
             .from("asset_categories")
             .insert({
                 name: input.name,
                 description: input.description || null,
+                unit_scope: unitScope,
             })
             .select("id")
             .single();

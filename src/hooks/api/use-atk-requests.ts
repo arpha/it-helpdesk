@@ -2,6 +2,8 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { createClient } from "@/lib/supabase/client";
+import { useUnitScope } from "@/hooks/use-unit-scope";
+import { UnitScope } from "@/lib/unit-scope";
 
 export type ATKRequestItem = {
     id: string;
@@ -50,6 +52,7 @@ type UseATKRequestsParams = {
     status?: string;
     myRequestsOnly?: boolean;
     userId?: string;
+    unitScope?: UnitScope;
 };
 
 type ATKRequestsResult = {
@@ -60,7 +63,7 @@ type ATKRequestsResult = {
 
 async function fetchATKRequests(params: UseATKRequestsParams): Promise<ATKRequestsResult> {
     const supabase = createClient();
-    const { page, limit, status, myRequestsOnly, userId } = params;
+    const { page, limit, status, myRequestsOnly, userId, unitScope = "simrs" } = params;
     const from = (page - 1) * limit;
     const to = from + limit - 1;
 
@@ -82,7 +85,8 @@ async function fetchATKRequests(params: UseATKRequestsParams): Promise<ATKReques
       )
     `,
             { count: "exact" }
-        );
+        )
+        .eq("unit_scope", unitScope);
 
     if (status && status !== "all") {
         query = query.eq("status", status);
@@ -108,8 +112,10 @@ async function fetchATKRequests(params: UseATKRequestsParams): Promise<ATKReques
 }
 
 export function useATKRequests(params: UseATKRequestsParams) {
+    const { unitScope: activeUnit } = useUnitScope();
+    const unitScope = params.unitScope || activeUnit;
     return useQuery({
-        queryKey: ["atk-requests", params.page, params.limit, params.status, params.myRequestsOnly, params.userId],
-        queryFn: () => fetchATKRequests(params),
+        queryKey: ["atk-requests", unitScope, params.page, params.limit, params.status, params.myRequestsOnly, params.userId],
+        queryFn: () => fetchATKRequests({ ...params, unitScope }),
     });
 }

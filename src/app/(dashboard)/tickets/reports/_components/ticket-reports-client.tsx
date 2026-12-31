@@ -51,6 +51,9 @@ import {
     getComprehensiveTicketReport,
     getTicketReportFilterOptions,
 } from "../actions";
+import { useTicketCategories } from "@/hooks/api/use-ticket-categories";
+import { useUnitScope } from "@/hooks/use-unit-scope";
+import { UNIT_META } from "@/lib/unit-scope";
 
 const categoryLabels: Record<string, string> = {
     hardware: "Hardware",
@@ -149,6 +152,16 @@ function getCurrentMonthRange() {
 }
 
 export default function TicketReportsClient() {
+    const { unitScope } = useUnitScope();
+    const { data: dynamicCategories } = useTicketCategories({ includeInactive: true });
+    const dynamicCategoryLabels = useMemo(() => {
+        const map: Record<string, string> = { ...categoryLabels };
+        for (const c of dynamicCategories || []) {
+            map[c.slug] = c.name;
+        }
+        return map;
+    }, [dynamicCategories]);
+
     const defaultRange = getCurrentMonthRange();
     const [startDate, setStartDate] = useState(defaultRange.startDate);
     const [endDate, setEndDate] = useState(defaultRange.endDate);
@@ -212,7 +225,7 @@ export default function TicketReportsClient() {
         getTicketReportFilterOptions().then(setFilterOptions).catch(() => {});
         loadReport();
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
+    }, [unitScope]);
 
     const applyDatePreset = (preset: "today" | "7d" | "month" | "last_month" | "quarter" | "year") => {
         const now = new Date();
@@ -272,7 +285,7 @@ export default function TicketReportsClient() {
     const handleExportExcel = () => {
         if (!report) return;
 
-        const categoryText = category === "all" ? "Semua Kategori" : categoryLabels[category] || category;
+        const categoryText = category === "all" ? "Semua Kategori" : dynamicCategoryLabels[category] || category;
         const selectedLocName =
             locationId === "all"
                 ? "Semua Lokasi"
@@ -402,7 +415,7 @@ export default function TicketReportsClient() {
                 "ID Tiket": t.short_code,
                 "Waktu Dibuat": formatDateTime(t.created_at),
                 "Waktu Selesai": formatDateTime(t.resolved_at),
-                Kategori: categoryLabels[t.category] || t.category,
+                Kategori: dynamicCategoryLabels[t.category] || t.category,
                 Prioritas: priorityLabels[t.priority] || t.priority,
                 Status: statusLabels[t.status] || t.status,
                 Judul: t.title,
@@ -458,7 +471,7 @@ export default function TicketReportsClient() {
                         </Link>
                         <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
                             <BarChart3 className="h-6 w-6 text-primary" />
-                            Laporan Lengkap Tiket IT Helpdesk
+                            Laporan Lengkap Tiket ({UNIT_META[unitScope].shortLabel})
                         </h1>
                     </div>
                     <p className="text-sm text-muted-foreground pl-10">
@@ -569,10 +582,11 @@ export default function TicketReportsClient() {
                                 </SelectTrigger>
                                 <SelectContent>
                                     <SelectItem value="all">Semua Kategori</SelectItem>
-                                    <SelectItem value="hardware">Hardware</SelectItem>
-                                    <SelectItem value="software">Software</SelectItem>
-                                    <SelectItem value="network">Network / Jaringan</SelectItem>
-                                    <SelectItem value="data">Data &amp; Database</SelectItem>
+                                    {(dynamicCategories || []).map((c) => (
+                                        <SelectItem key={c.id} value={c.slug}>
+                                            {c.name}
+                                        </SelectItem>
+                                    ))}
                                 </SelectContent>
                             </Select>
                         </div>
@@ -1143,7 +1157,7 @@ export default function TicketReportsClient() {
                                                             </td>
                                                             <td className="py-2.5 px-2 space-y-1">
                                                                 <Badge variant="outline" className="text-[11px] block w-fit">
-                                                                    {categoryLabels[t.category] || t.category}
+                                                                    {dynamicCategoryLabels[t.category] || t.category}
                                                                 </Badge>
                                                                 <Badge variant="outline" className={`text-[11px] block w-fit ${priorityColors[t.priority]}`}>
                                                                     {priorityLabels[t.priority] || t.priority}

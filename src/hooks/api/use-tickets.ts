@@ -3,14 +3,17 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createClient } from "@/lib/supabase/client";
 import { useEffect } from "react";
+import { useUnitScope } from "@/hooks/use-unit-scope";
+import { UnitScope } from "@/lib/unit-scope";
 
 export type Ticket = {
     id: string;
     title: string;
     description: string | null;
-    category: "hardware" | "software" | "data" | "network";
+    category: string;
     priority: "low" | "medium" | "high" | "urgent";
     status: "draft" | "open" | "in_progress" | "resolved" | "closed";
+    unit_scope?: UnitScope;
     created_by: string;
     requester_id: string | null;
     assigned_to: string | null;
@@ -43,9 +46,10 @@ type UseTicketsParams = {
 export function useTickets(params: UseTicketsParams = {}) {
     const { page = 1, limit = 10, status, category, priority, search } = params;
     const supabase = createClient();
+    const { unitScope } = useUnitScope();
 
     return useQuery({
-        queryKey: ["tickets", page, limit, status, category, priority, search],
+        queryKey: ["tickets", unitScope, page, limit, status, category, priority, search],
         queryFn: async () => {
             let query = supabase
                 .from("tickets")
@@ -58,7 +62,8 @@ export function useTickets(params: UseTicketsParams = {}) {
                     location:locations(id, name),
                     asset:assets(id, name, asset_code, serial_number, status, locations(name)),
                     parts:ticket_parts(id, item_id, quantity, item:atk_items(id, name, unit, price))
-                `, { count: "exact" });
+                `, { count: "exact" })
+                .eq("unit_scope", unitScope);
 
             if (status && status !== "all") {
                 query = query.eq("status", status);

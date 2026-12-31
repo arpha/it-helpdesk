@@ -2,11 +2,15 @@
 
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
+import { getServerUnitScope } from "@/lib/unit-scope-server";
+import { UnitScope } from "@/lib/unit-scope";
 import { revalidatePath } from "next/cache";
 import { SLA_CONFIG, OverdueTicket, ReorderItem, DecisionDashboardData } from "./types";
 
-export async function getDecisionDashboardData(): Promise<DecisionDashboardData> {
+export async function getDecisionDashboardData(overrideUnit?: UnitScope): Promise<DecisionDashboardData> {
     const supabase = createAdminClient();
+    const { unitScope: resolvedUnit } = await getServerUnitScope();
+    const unitScope = overrideUnit || resolvedUnit;
     const now = new Date();
     const today = new Date();
     today.setHours(0, 0, 0, 0);
@@ -16,10 +20,11 @@ export async function getDecisionDashboardData(): Promise<DecisionDashboardData>
 
     const firstDayCurrentMonth = new Date(now.getFullYear(), now.getMonth(), 1);
 
-    // Run core queries in parallel
+    // Run core queries in parallel scoped to unitScope
     const [
         { data: allActiveTickets },
         { data: allTicketsCategory },
+        { data: ticketCategories },
         { data: resolvedPast30Days },
         { data: createdPast14Days },
         { data: resolvedPast14Days },
@@ -43,18 +48,26 @@ export async function getDecisionDashboardData(): Promise<DecisionDashboardData>
                 assigned_to,
                 profiles:assigned_to(full_name)
             `)
+            .eq("unit_scope", unitScope)
             .in("status", ["open", "in_progress"])
             .order("created_at", { ascending: true }),
 
         // All tickets category breakdown (all reported tickets in system)
         supabase
             .from("tickets")
-            .select("category"),
+            .select("category")
+            .eq("unit_scope", unitScope),
+
+        supabase
+            .from("ticket_categories")
+            .select("slug, name")
+            .eq("unit_scope", unitScope),
 
         // Tickets resolved in past 30 days (for MTTR and SLA Compliance calculation)
         supabase
             .from("tickets")
             .select("id, priority, created_at, resolved_at")
+            .eq("unit_scope", unitScope)
             .eq("status", "resolved")
             .gte("resolved_at", thirtyDaysAgo.toISOString()),
 
@@ -62,12 +75,14 @@ export async function getDecisionDashboardData(): Promise<DecisionDashboardData>
         supabase
             .from("tickets")
             .select("created_at")
+            .eq("unit_scope", unitScope)
             .gte("created_at", new Date(now.getTime() - 14 * 86400000).toISOString()),
 
         // Resolved tickets in past 14 days
         supabase
             .from("tickets")
             .select("resolved_at")
+            .eq("unit_scope", unitScope)
             .eq("status", "resolved")
             .gte("resolved_at", new Date(now.getTime() - 14 * 86400000).toISOString()),
 
@@ -75,23 +90,26 @@ export async function getDecisionDashboardData(): Promise<DecisionDashboardData>
         supabase
             .from("atk_items")
             .select("id, name, unit, price, stock_quantity, min_stock")
+            .eq("unit_scope", unitScope)
             .eq("is_active", true)
             .order("stock_quantity", { ascending: true }),
 
         // Pending counts
-        supabase.from("atk_requests").select("*", { count: "exact", head: true }).eq("status", "pending"),
-        supabase.from("asset_borrowings").select("*", { count: "exact", head: true }).eq("status", "pending"),
-        supabase.from("asset_distributions").select("*", { count: "exact", head: true }).eq("status", "pending"),
+        supabase.from("atk_requests").select("*", { count: "exact", head: true }).eq("unit_scope", unitScope).eq("status", "pending"),
+        supabase.from("asset_borrowings").select("*", { count: "exact", head: true }).eq("unit_scope", unitScope).eq("status", "pending"),
+        supabase.from("asset_distributions").select("*", { count: "exact", head: true }).eq("unit_scope", unitScope).eq("status", "pending"),
 
         // Assets list
         supabase
             .from("assets")
-            .select("id, name, asset_code, purchase_date, useful_life_years, status, condition, location_id, locations(name)"),
+            .select("id, name, asset_code, purchase_date, useful_life_years, status, condition, location_id, locations(name)")
+            .eq("unit_scope", unitScope),
 
         // Maintenance records in this month
         supabase
             .from("asset_maintenance")
             .select("cost, performed_at")
+            .eq("unit_scope", unitScope)
             .gte("performed_at", firstDayCurrentMonth.toISOString().split("T")[0]),
     ]);
 
@@ -99,12 +117,17 @@ export async function getDecisionDashboardData(): Promise<DecisionDashboardData>
     const overdueTicketsList: OverdueTicket[] = [];
     let openCount = 0;
     let inProgressCount = 0;
-    const categoryCounts: Record<string, number> = {
-        hardware: 0,
-        software: 0,
-        network: 0,
-        data: 0,
+    const categoryCounts: Record<string, number> = {};
+    const categoryLabelMap: Record<string, string> = {
+        hardware: "Hardware & Perangkat",
+        data: "Data & Database",
+        network: "Jaringan & Internet",
+        software: "Software & Aplikasi",
     };
+    (ticketCategories || []).forEach((tc) => {
+        categoryCounts[tc.slug] = 0;
+        categoryLabelMap[tc.slug] = tc.name;
+    });
     const technicianLoadMap: Record<string, { active: number; resolved: number }> = {};
 
     (allActiveTickets || []).forEach(ticket => {
@@ -179,19 +202,11 @@ export async function getDecisionDashboardData(): Promise<DecisionDashboardData>
 
     const totalCatCount = Object.values(categoryCounts).reduce((a, b) => a + b, 0);
     const categoryBreakdown = Object.entries(categoryCounts)
-        .map(([cat, count]) => {
-            const labels: Record<string, string> = {
-                hardware: "Hardware & Perangkat",
-                data: "Data & Database",
-                network: "Jaringan & Internet",
-                software: "Software & Aplikasi",
-            };
-            return {
-                name: labels[cat] || cat,
-                count,
-                percentage: totalCatCount > 0 ? Math.round((count / totalCatCount) * 100) : 0,
-            };
-        })
+        .map(([cat, count]) => ({
+            name: categoryLabelMap[cat] || cat,
+            count,
+            percentage: totalCatCount > 0 ? Math.round((count / totalCatCount) * 100) : 0,
+        }))
         .sort((a, b) => b.count - a.count);
 
     // 4. 14 Days Ticket Trend

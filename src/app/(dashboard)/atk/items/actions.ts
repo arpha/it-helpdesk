@@ -1,6 +1,7 @@
 "use server";
 
 import { createAdminClient } from "@/lib/supabase/admin";
+import { getServerUnitScope } from "@/lib/unit-scope-server";
 import { revalidatePath } from "next/cache";
 
 type ItemType = "consumable" | "sparepart";
@@ -76,6 +77,7 @@ export async function uploadItemImage(formData: FormData): Promise<ActionResult>
 export async function createItem(input: CreateItemInput): Promise<ActionResult> {
     try {
         const supabase = createAdminClient();
+        const { unitScope } = await getServerUnitScope();
 
         const { error } = await supabase.from("atk_items").insert({
             type: input.type,
@@ -87,6 +89,7 @@ export async function createItem(input: CreateItemInput): Promise<ActionResult> 
             min_stock: input.min_stock !== undefined ? input.min_stock : 5,
             image_url: input.image_url || null,
             is_active: input.is_active !== undefined ? input.is_active : true,
+            unit_scope: unitScope,
         });
 
         if (error) {

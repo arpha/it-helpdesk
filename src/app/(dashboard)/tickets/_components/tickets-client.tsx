@@ -6,6 +6,9 @@ import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useDataTable } from "@/hooks/use-data-table";
 import { useTickets, Ticket, useTicketsRealtime } from "@/hooks/api/use-tickets";
+import { useTicketCategories } from "@/hooks/api/use-ticket-categories";
+import { useUnitScope } from "@/hooks/use-unit-scope";
+import { getTechnicianRolesForUnit, UNIT_META } from "@/lib/unit-scope";
 import { useATKItems } from "@/hooks/api/use-atk-items";
 import { useAssets } from "@/hooks/api/use-assets";
 import { useLocations } from "@/hooks/api/use-locations";
@@ -266,6 +269,13 @@ export function TicketsClient() {
     const { page, limit, search, setPage, setLimit, setSearch } = useDataTable();
     const queryClient = useQueryClient();
     const { user } = useAuthStore();
+    const { unitScope } = useUnitScope();
+    const { data: dynamicCategories } = useTicketCategories({ includeInactive: true });
+    const dynamicCategoryLabels: Record<string, string> = { ...categoryLabels };
+    (dynamicCategories || []).forEach((c) => {
+        dynamicCategoryLabels[c.slug] = c.name;
+    });
+
     const [statusFilter, setStatusFilter] = useState("all");
     const [categoryFilter, setCategoryFilter] = useState("all");
     const [priorityFilter, setPriorityFilter] = useState("all");
@@ -286,7 +296,7 @@ export function TicketsClient() {
     const { data: itemsData } = useATKItems({ page: 1, limit: 1000, status: "active" });
     const { data: assetsData } = useAssets({ page: 1, limit: 1000, excludeStatuses: ["damage", "disposed"] });
     const { data: locations } = useLocations();
-    const { data: usersData } = useUsers({ page: 1, limit: 1000, roles: ["staff_it", "admin"], activeOnly: true });
+    const { data: usersData } = useUsers({ page: 1, limit: 1000, roles: getTechnicianRolesForUnit(unitScope), activeOnly: true });
     const { data: allUsersData } = useUsers({ page: 1, limit: 1000, activeOnly: true }); // All users for requester dropdown
 
     // Modal states
@@ -323,7 +333,12 @@ export function TicketsClient() {
         setTimeout(() => setCopiedId(false), 2000);
     };
 
-    const isStaff = user?.role === "admin" || user?.role === "staff_it" || user?.role === "manager_it";
+    const isStaff =
+        user?.role === "admin" ||
+        user?.role === "staff_it" ||
+        user?.role === "manager_it" ||
+        user?.role === "staff_ipsrs" ||
+        user?.role === "manager_ipsrs";
 
     const resetForm = () => {
         setFormTitle("");
@@ -856,10 +871,19 @@ export function TicketsClient() {
                         </SelectTrigger>
                         <SelectContent>
                             <SelectItem value="all">Semua Kategori</SelectItem>
-                            <SelectItem value="hardware">Hardware</SelectItem>
-                            <SelectItem value="software">Software</SelectItem>
-                            <SelectItem value="data">Data</SelectItem>
-                            <SelectItem value="network">Jaringan</SelectItem>
+                            {(dynamicCategories && dynamicCategories.length > 0
+                                ? dynamicCategories
+                                : [
+                                      { id: "hardware", slug: "hardware", name: "Hardware" },
+                                      { id: "software", slug: "software", name: "Software" },
+                                      { id: "data", slug: "data", name: "Data" },
+                                      { id: "network", slug: "network", name: "Jaringan" },
+                                  ]
+                            ).map((cat) => (
+                                <SelectItem key={cat.id} value={cat.slug}>
+                                    {cat.name}
+                                </SelectItem>
+                            ))}
                         </SelectContent>
                     </Select>
 
@@ -991,10 +1015,19 @@ export function TicketsClient() {
                                 <Select value={formCategory} onValueChange={setFormCategory}>
                                     <SelectTrigger><SelectValue /></SelectTrigger>
                                     <SelectContent>
-                                        <SelectItem value="hardware">Hardware</SelectItem>
-                                        <SelectItem value="software">Software</SelectItem>
-                                        <SelectItem value="data">Data</SelectItem>
-                                        <SelectItem value="network">Jaringan</SelectItem>
+                                        {(dynamicCategories && dynamicCategories.length > 0
+                                            ? dynamicCategories
+                                            : [
+                                                  { id: "hardware", slug: "hardware", name: "Hardware" },
+                                                  { id: "software", slug: "software", name: "Software" },
+                                                  { id: "data", slug: "data", name: "Data" },
+                                                  { id: "network", slug: "network", name: "Jaringan" },
+                                              ]
+                                        ).map((cat) => (
+                                            <SelectItem key={cat.id} value={cat.slug}>
+                                                {cat.name}
+                                            </SelectItem>
+                                        ))}
                                     </SelectContent>
                                 </Select>
                             </div>
@@ -1161,10 +1194,19 @@ export function TicketsClient() {
                                 <Select value={formCategory} onValueChange={setFormCategory}>
                                     <SelectTrigger><SelectValue /></SelectTrigger>
                                     <SelectContent>
-                                        <SelectItem value="hardware">Hardware</SelectItem>
-                                        <SelectItem value="software">Software</SelectItem>
-                                        <SelectItem value="data">Data</SelectItem>
-                                        <SelectItem value="network">Jaringan</SelectItem>
+                                        {(dynamicCategories && dynamicCategories.length > 0
+                                            ? dynamicCategories
+                                            : [
+                                                  { id: "hardware", slug: "hardware", name: "Hardware" },
+                                                  { id: "software", slug: "software", name: "Software" },
+                                                  { id: "data", slug: "data", name: "Data" },
+                                                  { id: "network", slug: "network", name: "Jaringan" },
+                                              ]
+                                        ).map((cat) => (
+                                            <SelectItem key={cat.id} value={cat.slug}>
+                                                {cat.name}
+                                            </SelectItem>
+                                        ))}
                                     </SelectContent>
                                 </Select>
                             </div>

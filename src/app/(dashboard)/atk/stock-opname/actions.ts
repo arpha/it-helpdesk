@@ -2,6 +2,7 @@
 
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
+import { getServerUnitScope } from "@/lib/unit-scope-server";
 import { revalidatePath } from "next/cache";
 
 export type StockOpnameSession = {
@@ -70,6 +71,7 @@ async function generateSessionCode(): Promise<string> {
 // Get all sessions
 export async function getStockOpnameSessions(): Promise<StockOpnameSession[]> {
     const supabase = createAdminClient();
+    const { unitScope } = await getServerUnitScope();
 
     const { data } = await supabase
         .from("stock_opname_sessions")
@@ -77,6 +79,7 @@ export async function getStockOpnameSessions(): Promise<StockOpnameSession[]> {
             *,
             profiles:created_by(full_name)
         `)
+        .eq("unit_scope", unitScope)
         .order("created_at", { ascending: false });
 
     // Get item counts in parallel to avoid N+1 sequential round-trips
@@ -132,6 +135,7 @@ export async function createStockOpnameSession(notes?: string): Promise<ActionRe
             return { success: false, error: "Not authenticated" };
         }
 
+        const { unitScope } = await getServerUnitScope();
         const sessionCode = await generateSessionCode();
 
         // Create session
@@ -141,6 +145,7 @@ export async function createStockOpnameSession(notes?: string): Promise<ActionRe
                 session_code: sessionCode,
                 status: "draft",
                 notes,
+                unit_scope: unitScope,
                 created_by: user.id,
             })
             .select("id")
@@ -150,10 +155,11 @@ export async function createStockOpnameSession(notes?: string): Promise<ActionRe
             return { success: false, error: sessionError.message };
         }
 
-        // Get all active ATK items and add to session
+        // Get all active ATK items for this unit and add to session
         const { data: items } = await supabase
             .from("atk_items")
             .select("id, stock_quantity")
+            .eq("unit_scope", unitScope)
             .neq("is_active", false);
 
         if (items && items.length > 0) {

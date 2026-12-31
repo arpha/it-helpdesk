@@ -1,12 +1,19 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
-export type UserRole = "admin" | "user" | "staff_it" | "manager_it";
+export type UserRole =
+    | "admin"
+    | "user"
+    | "staff_it"
+    | "manager_it"
+    | "staff_ipsrs"
+    | "manager_ipsrs";
 
 export type UserProfile = {
     id: string;
     full_name: string;
     role: UserRole;
+    unit_scope?: "simrs" | "ipsrs" | null;
     department_id: string | null;
     avatar_url: string | null;
     whatsapp_phone: string | null;

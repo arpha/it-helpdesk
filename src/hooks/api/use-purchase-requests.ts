@@ -2,6 +2,8 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { createClient } from "@/lib/supabase/client";
+import { useUnitScope } from "@/hooks/use-unit-scope";
+import { UnitScope } from "@/lib/unit-scope";
 
 export type ATKPurchaseItem = {
     id: string;
@@ -42,6 +44,7 @@ type UsePurchaseRequestsParams = {
     page: number;
     limit: number;
     status?: string;
+    unitScope?: UnitScope;
 };
 
 type PurchaseRequestsResult = {
@@ -52,7 +55,7 @@ type PurchaseRequestsResult = {
 
 async function fetchPurchaseRequests(params: UsePurchaseRequestsParams): Promise<PurchaseRequestsResult> {
     const supabase = createClient();
-    const { page, limit, status } = params;
+    const { page, limit, status, unitScope = "simrs" } = params;
     const from = (page - 1) * limit;
     const to = from + limit - 1;
 
@@ -73,7 +76,8 @@ async function fetchPurchaseRequests(params: UsePurchaseRequestsParams): Promise
       )
     `,
             { count: "exact" }
-        );
+        )
+        .eq("unit_scope", unitScope);
 
     if (status && status !== "all") {
         query = query.eq("status", status);
@@ -95,8 +99,10 @@ async function fetchPurchaseRequests(params: UsePurchaseRequestsParams): Promise
 }
 
 export function usePurchaseRequests(params: UsePurchaseRequestsParams) {
+    const { unitScope: activeUnit } = useUnitScope();
+    const unitScope = params.unitScope || activeUnit;
     return useQuery({
-        queryKey: ["purchase-requests", params.page, params.limit, params.status],
-        queryFn: () => fetchPurchaseRequests(params),
+        queryKey: ["purchase-requests", unitScope, params.page, params.limit, params.status],
+        queryFn: () => fetchPurchaseRequests({ ...params, unitScope }),
     });
 }

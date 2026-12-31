@@ -2,6 +2,8 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { createClient } from "@/lib/supabase/client";
+import { useUnitScope } from "@/hooks/use-unit-scope";
+import { UnitScope } from "@/lib/unit-scope";
 
 export type AssetRelationSummary = {
     id: string;
@@ -69,6 +71,7 @@ type UseAssetsParams = {
     barcodeStatus?: string;
     relationFilter?: "all" | "parents" | "peripherals";
     excludeStatuses?: string[];
+    unitScope?: UnitScope;
 };
 
 type AssetsResult = {
@@ -79,7 +82,7 @@ type AssetsResult = {
 
 async function fetchAssets(params: UseAssetsParams): Promise<AssetsResult> {
     const supabase = createClient();
-    const { page, limit, search, status, categoryId, barcodeStatus, relationFilter, excludeStatuses } = params;
+    const { page, limit, search, status, categoryId, barcodeStatus, relationFilter, excludeStatuses, unitScope = "simrs" } = params;
     const from = (page - 1) * limit;
     const to = from + limit - 1;
 
@@ -95,7 +98,8 @@ async function fetchAssets(params: UseAssetsParams): Promise<AssetsResult> {
             profiles:assigned_to(id, full_name, username)
         `,
             { count: "exact" }
-        );
+        )
+        .eq("unit_scope", unitScope);
 
     if (search) {
         // Split by space to allow multi-term search (e.g. "Laptop Gizi")
@@ -204,20 +208,24 @@ async function fetchAssets(params: UseAssetsParams): Promise<AssetsResult> {
 }
 
 export function useAssets(params: UseAssetsParams) {
+    const { unitScope: activeUnit } = useUnitScope();
+    const unitScope = params.unitScope || activeUnit;
     return useQuery({
-        queryKey: ["assets", params.page, params.limit, params.search, params.status, params.categoryId, params.barcodeStatus, params.relationFilter, params.excludeStatuses],
-        queryFn: () => fetchAssets(params),
+        queryKey: ["assets", unitScope, params.page, params.limit, params.search, params.status, params.categoryId, params.barcodeStatus, params.relationFilter, params.excludeStatuses],
+        queryFn: () => fetchAssets({ ...params, unitScope }),
     });
 }
 
 export function useAllAssetsSummary() {
+    const { unitScope } = useUnitScope();
     return useQuery({
-        queryKey: ["assets-summary"],
+        queryKey: ["assets-summary", unitScope],
         queryFn: async () => {
             const supabase = createClient();
             const { data, error } = await supabase
                 .from("assets")
                 .select("id, asset_code, name, status, parent_asset_id, location_id, assigned_to, locations(name), asset_categories(name)")
+                .eq("unit_scope", unitScope)
                 .not("status", "in", "(damage,disposed)")
                 .order("name", { ascending: true });
 

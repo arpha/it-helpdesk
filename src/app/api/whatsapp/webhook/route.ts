@@ -42,14 +42,14 @@ export function shouldSendTechnicianNotification(date: Date = new Date()): boole
         minute: "numeric",
         weekday: "short"
     });
-    
+
     const parts = formatter.formatToParts(date);
     const partMap = new Map(parts.map(p => [p.type, p.value]));
-    
+
     const weekday = partMap.get("weekday"); // "Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"
     const hour = parseInt(partMap.get("hour") || "0", 10);
     const minute = parseInt(partMap.get("minute") || "0", 10);
-    
+
     const currentTimeInMinutes = hour * 60 + minute;
 
     // Minggu: 24 jam penuh
@@ -136,7 +136,7 @@ export async function POST(request: NextRequest) {
 
         let body: any = {};
         const contentType = request.headers.get("content-type") || "";
-        
+
         if (contentType.includes("application/json")) {
             body = await request.json();
         } else {
@@ -146,7 +146,7 @@ export async function POST(request: NextRequest) {
                 body[key] = value;
             });
         }
-        
+
         console.log("Webhook received body:", JSON.stringify(body));
 
         const payload = parseFonnteWebhook(body);
@@ -163,8 +163,9 @@ export async function POST(request: NextRequest) {
         const isGroupMessage = sender.includes("@g.us") || sender.includes("-") || !!member;
         const lowerMsg = message.toLowerCase();
         const hasHelpdeskTag = lowerMsg.includes("#halokangit");
+        const hasIpsrsTag = lowerMsg.includes("#puntenipsrs");
         const hasCheckTag = lowerMsg.includes("#cektiket");
-        const hasAnyTag = hasHelpdeskTag || hasCheckTag;
+        const hasAnyTag = hasHelpdeskTag || hasIpsrsTag || hasCheckTag;
 
         if (isGroupMessage || hasAnyTag) {
             // Ignore group messages without any recognized tag to prevent bot spam
@@ -179,7 +180,7 @@ export async function POST(request: NextRequest) {
             // ============================================
             if (hasCheckTag) {
                 const ticketIdMatch = message.match(/#cektiket\s+([a-zA-Z0-9\-]+)/i);
-                
+
                 if (!ticketIdMatch) {
                     const resolvedTarget = await resolveGroupTarget(sender, senderPhone);
                     await sendWhatsAppMessage({
@@ -210,7 +211,7 @@ export async function POST(request: NextRequest) {
                 }
 
                 // Find ticket matching the short ID prefix
-                const matchedTicket = tickets.find(t => 
+                const matchedTicket = tickets.find(t =>
                     t.id.toLowerCase().startsWith(ticketIdInput)
                 );
 
@@ -242,7 +243,7 @@ export async function POST(request: NextRequest) {
 
                 const ticketStatus = statusMap[matchedTicket.status] || matchedTicket.status;
                 const ticketPriority = priorityMap[matchedTicket.priority] || matchedTicket.priority;
-                const createdDate = new Date(matchedTicket.created_at).toLocaleString("id-ID", { 
+                const createdDate = new Date(matchedTicket.created_at).toLocaleString("id-ID", {
                     timeZone: "Asia/Jakarta",
                     day: "2-digit", month: "short", year: "numeric",
                     hour: "2-digit", minute: "2-digit"
@@ -279,8 +280,11 @@ export async function POST(request: NextRequest) {
             }
 
             // ============================================
-            // HANDLER: #halokangit (Buat Tiket Baru)
+            // HANDLER: #halokangit (SIMRS) / #puntenIPSRS (IPSRS)
             // ============================================
+            const targetUnit = hasIpsrsTag ? "ipsrs" : "simrs";
+            const unitDisplayName = hasIpsrsTag ? "IPSRS" : "IT Helpdesk";
+            const techRoleFilter = hasIpsrsTag ? ["staff_ipsrs", "admin"] : ["staff_it", "admin"];
 
             // 1. Parse ticket info from the message
             const nameMatch = message.match(/Nama\s*:\s*(.+)/i);
@@ -289,7 +293,13 @@ export async function POST(request: NextRequest) {
 
             const reporterName = nameMatch ? nameMatch[1].trim() : (name || "User WA");
             const unitName = unitMatch ? unitMatch[1].trim() : "-";
-            const aduanText = kendalaMatch ? kendalaMatch[1].trim() : message.replace(/#halokangit/gi, "").replace(/#ithelpdesk/gi, "").trim();
+            const aduanText = kendalaMatch
+                ? kendalaMatch[1].trim()
+                : message
+                    .replace(/#halokangit/gi, "")
+                    .replace(/#puntenipsrs/gi, "")
+                    .replace(/#ithelpdesk/gi, "")
+                    .trim();
 
             // 2. Find profile by sender's phone
             let creatorProfile = null;
@@ -331,19 +341,20 @@ export async function POST(request: NextRequest) {
             const cleanTitle = `[WA] ${aduanText.slice(0, 50)}${aduanText.length > 50 ? '...' : ''}`;
             const fullDescription = `Aduan via WhatsApp Group\nPelapor: ${reporterName}\nUnit: ${unitName}\nPengirim (WA): ${displaySenderPhone}\n\nDetail Masalah:\n${aduanText}`;
 
-            // Auto-assign using Round Robin (giliran berdasarkan tugas terakhir)
+            // Auto-assign using Round Robin (giliran berdasarkan tugas terakhir) per unit_scope
             const { data: technicians } = await supabase
                 .from("profiles")
                 .select("id")
-                .in("role", ["staff_it", "admin"])
+                .in("role", techRoleFilter)
                 .neq("is_active", false);
 
             let assigneeId: string | null = null;
             if (technicians && technicians.length > 0) {
-                // Get last assigned tickets to determine order
+                // Get last assigned tickets in target unit to determine order
                 const { data: lastAssignedTickets } = await supabase
                     .from("tickets")
                     .select("assigned_to, created_at")
+                    .eq("unit_scope", targetUnit)
                     .not("assigned_to", "is", null)
                     .order("created_at", { ascending: false })
                     .limit(100);
@@ -371,14 +382,17 @@ export async function POST(request: NextRequest) {
                 }
             }
 
+            const defaultCategory = hasIpsrsTag ? "sarana_lain" : "hardware";
+
             const { data: newTicket, error: insertErr } = await supabase
                 .from("tickets")
                 .insert({
                     title: cleanTitle,
                     description: fullDescription,
-                    category: "hardware",
+                    category: defaultCategory,
                     priority: "medium",
                     status: assigneeId ? "in_progress" : "open",
+                    unit_scope: targetUnit,
                     created_by: creatorProfile.id,
                     assigned_to: assigneeId
                 })
@@ -393,14 +407,14 @@ export async function POST(request: NextRequest) {
             const ticketIdShort = newTicket.id.slice(0, 8).toUpperCase();
 
             // 4. Send response message to WhatsApp Group
-            const replyMessage = `🎫 *TIKET BERHASIL DIBUAT!*
+            const replyMessage = `🎫 *TIKET ${unitDisplayName.toUpperCase()} BERHASIL DIBUAT!*
 
 🆔 *ID Tiket:* ${ticketIdShort}
 👤 *Pelapor:* ${reporterName}
 🏢 *Unit:* ${unitName}
 📝 *Kendala:* ${aduanText}
 
-Aduan Anda telah terdaftar di IT Helpdesk.${assigneeId ? "\n✅ Tiket sudah ditugaskan ke Teknisi IT." : ""}`;
+Aduan Anda telah terdaftar di ${unitDisplayName}.${assigneeId ? `\n✅ Tiket sudah ditugaskan ke Teknisi ${unitDisplayName}.` : ""}`;
 
             // 4. Send response message to WhatsApp Group (Instant & Fast)
             const resolvedTarget = await resolveGroupTarget(sender, senderPhone);

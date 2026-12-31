@@ -2,6 +2,7 @@
 
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
+import { getServerUnitScope } from "@/lib/unit-scope-server";
 import { revalidatePath } from "next/cache";
 
 type CreatePurchaseInput = {
@@ -63,6 +64,7 @@ export async function createPurchaseRequest(input: CreatePurchaseInput): Promise
             return { success: false, error: "Not authenticated" };
         }
 
+        const { unitScope } = await getServerUnitScope();
         const totalAmount = input.items.reduce((sum, item) => sum + item.quantity * item.unit_price, 0);
 
         const { data: purchase, error: purchaseError } = await supabase
@@ -72,6 +74,7 @@ export async function createPurchaseRequest(input: CreatePurchaseInput): Promise
                 notes: input.notes || null,
                 total_amount: totalAmount,
                 status: "draft",
+                unit_scope: unitScope,
                 created_by: user.id,
             })
             .select("id")

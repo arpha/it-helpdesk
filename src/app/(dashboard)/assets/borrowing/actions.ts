@@ -2,6 +2,7 @@
 
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
+import { getServerUnitScope } from "@/lib/unit-scope-server";
 import { revalidatePath } from "next/cache";
 import { sendWhatsAppMessage, formatPhoneNumber } from "@/lib/fonnte/client";
 
@@ -60,6 +61,7 @@ export async function createBorrowingRequest(input: CreateBorrowingInput): Promi
             return { success: false, error: "Asset sedang dipinjam dan belum dikembalikan" };
         }
 
+        const { unitScope } = await getServerUnitScope();
         const { data, error } = await supabase
             .from("asset_borrowings")
             .insert({
@@ -72,6 +74,7 @@ export async function createBorrowingRequest(input: CreateBorrowingInput): Promi
                 purpose: input.purpose,
                 notes: input.notes || null,
                 status: "pending",
+                unit_scope: unitScope,
                 created_by: user.id,
             })
             .select("id")

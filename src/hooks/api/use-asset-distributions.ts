@@ -2,6 +2,8 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { createClient } from "@/lib/supabase/client";
+import { useUnitScope } from "@/hooks/use-unit-scope";
+import { UnitScope } from "@/lib/unit-scope";
 
 export type DistributionItem = {
     id: string;
@@ -48,6 +50,7 @@ type UseDistributionsParams = {
     page: number;
     limit: number;
     status?: string;
+    unitScope?: UnitScope;
 };
 
 type DistributionsResult = {
@@ -58,7 +61,7 @@ type DistributionsResult = {
 
 async function fetchDistributions(params: UseDistributionsParams): Promise<DistributionsResult> {
     const supabase = createClient();
-    const { page, limit, status } = params;
+    const { page, limit, status, unitScope = "simrs" } = params;
     const from = (page - 1) * limit;
     const to = from + limit - 1;
 
@@ -80,7 +83,8 @@ async function fetchDistributions(params: UseDistributionsParams): Promise<Distr
             )
         `,
             { count: "exact" }
-        );
+        )
+        .eq("unit_scope", unitScope);
 
     if (status && status !== "all") {
         query = query.eq("status", status);
@@ -102,9 +106,11 @@ async function fetchDistributions(params: UseDistributionsParams): Promise<Distr
 }
 
 export function useAssetDistributions(params: UseDistributionsParams) {
+    const { unitScope: activeUnit } = useUnitScope();
+    const unitScope = params.unitScope || activeUnit;
     return useQuery({
-        queryKey: ["asset-distributions", params.page, params.limit, params.status],
-        queryFn: () => fetchDistributions(params),
+        queryKey: ["asset-distributions", unitScope, params.page, params.limit, params.status],
+        queryFn: () => fetchDistributions({ ...params, unitScope }),
     });
 }
 
