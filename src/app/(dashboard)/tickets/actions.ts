@@ -4,6 +4,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { getServerUnitScope } from "@/lib/unit-scope-server";
 import { getTechnicianRolesForUnit, resolveEffectiveUnit, UnitScope } from "@/lib/unit-scope";
+import { completeTicketCore } from "@/lib/tickets/complete-ticket-core";
 import { revalidatePath } from "next/cache";
 
 type CreateTicketInput = {
@@ -384,7 +385,6 @@ export async function reassignTicket(ticketId: string, newAssigneeId: string): P
 
 export async function completeTicket(input: CompleteTicketInput): Promise<ActionResult> {
     try {
-        const supabase = createAdminClient();
         const authClient = await createClient();
         const { data: { user } } = await authClient.auth.getUser();
 
@@ -392,151 +392,18 @@ export async function completeTicket(input: CompleteTicketInput): Promise<Action
             return { success: false, error: "Sesi telah berakhir atau Anda belum login" };
         }
 
-        // Get ticket details
-        const { data: ticket, error: ticketError } = await supabase
-            .from("tickets")
-            .select("asset_id, location_id, created_by, requester_id")
-            .eq("id", input.id)
-            .single();
+        const result = await completeTicketCore({
+            ticketId: input.id,
+            performedByUserId: user.id,
+            resolutionNotes: input.resolution_notes,
+            repairType: input.repair_type,
+            category: input.category,
+            assetId: input.asset_id,
+            parts: input.parts,
+        });
 
-        if (ticketError) {
-            return { success: false, error: ticketError.message };
-        }
-
-        // 1. Update ticket status to resolved
-        const ticketUpdateData: Record<string, any> = {
-            status: "resolved",
-            resolution_notes: input.resolution_notes,
-            resolved_at: new Date().toISOString(),
-            resolved_by: user.id,
-        };
-        if (input.category) {
-            ticketUpdateData.category = input.category;
-        }
-
-        const { error: updateError } = await supabase
-            .from("tickets")
-            .update(ticketUpdateData)
-            .eq("id", input.id);
-
-        if (updateError) {
-            return { success: false, error: updateError.message };
-        }
-
-        // 2. If parts were used, create ATK request with status approved
-        if (input.parts && input.parts.length > 0) {
-            // Insert ticket parts for record
-            const ticketParts = input.parts.map(p => ({
-                ticket_id: input.id,
-                item_id: p.item_id,
-                quantity: p.quantity,
-            }));
-
-            await supabase.from("ticket_parts").insert(ticketParts);
-
-            // Get location from asset (either from ticket or from form input)
-            const assetIdForLocation = ticket?.asset_id || input.asset_id;
-            let assetLocationId: string | null = null;
-
-            if (assetIdForLocation) {
-                const { data: asset } = await supabase
-                    .from("assets")
-                    .select("location_id")
-                    .eq("id", assetIdForLocation)
-                    .single();
-                assetLocationId = asset?.location_id || null;
-            }
-
-            // Create ATK request with approved status (auto-approve from ticket)
-            const { data: atkRequest, error: atkError } = await supabase
-                .from("atk_requests")
-                .insert({
-                    requester_id: ticket?.requester_id || ticket?.created_by || user.id,
-                    ticket_id: input.id,
-                    location_id: assetLocationId,
-                    notes: `From Ticket - Auto generated`,
-                    status: "approved",
-                    approved_by: user.id,
-                    approved_at: new Date().toISOString(),
-                })
-                .select("id")
-                .single();
-
-            if (atkError) {
-                console.error("Failed to create ATK request:", atkError);
-            }
-
-            // Create ATK request items with approved quantity = requested quantity
-            if (atkRequest) {
-                const requestItems = input.parts.map(p => ({
-                    request_id: atkRequest.id,
-                    item_id: p.item_id,
-                    quantity: p.quantity,
-                    approved_quantity: p.quantity,
-                }));
-
-                await supabase.from("atk_request_items").insert(requestItems);
-            }
-        }
-
-        // 3. If asset is linked (from ticket or form), create maintenance record
-        const assetId = ticket?.asset_id || input.asset_id;
-        if (assetId) {
-            // Update ticket with asset_id if provided from form
-            if (input.asset_id && !ticket?.asset_id) {
-                await supabase
-                    .from("tickets")
-                    .update({ asset_id: input.asset_id })
-                    .eq("id", input.id);
-            }
-
-            // Calculate total cost from parts
-            let totalCost = 0;
-            let partsDescription = "";
-
-            if (input.parts && input.parts.length > 0) {
-                // Get item prices
-                const itemIds = input.parts.map(p => p.item_id);
-                const { data: items } = await supabase
-                    .from("atk_items")
-                    .select("id, name, price")
-                    .in("id", itemIds);
-
-                const itemPriceMap = new Map(items?.map(i => [i.id, { price: i.price || 0, name: i.name }]) || []);
-
-                const partDetails: string[] = [];
-                input.parts.forEach(p => {
-                    const item = itemPriceMap.get(p.item_id);
-                    if (item) {
-                        const partCost = item.price * p.quantity;
-                        totalCost += partCost;
-                        partDetails.push(`${item.name} x${p.quantity} = Rp${partCost.toLocaleString()}`);
-                    }
-                });
-                partsDescription = `Parts used:\n${partDetails.join("\n")}`;
-            }
-
-            // Map repair_type to valid asset_maintenance type ('repair', 'upgrade', 'cleaning', 'inspection')
-            const getMaintenanceType = (repairType?: string): "repair" | "upgrade" | "cleaning" | "inspection" => {
-                if (!repairType) return "repair";
-                const lower = repairType.toLowerCase();
-                if (lower.includes("upgrade") || lower.includes("migration") || lower.includes("update") || lower.includes("patching")) return "upgrade";
-                if (lower.includes("cleaning") || lower.includes("sanitization") || lower.includes("cleanup")) return "cleaning";
-                if (lower.includes("inspection") || lower.includes("troubleshoot") || lower.includes("optimization")) return "inspection";
-                return "repair";
-            };
-
-            await supabase.from("asset_maintenance").insert({
-                asset_id: assetId,
-                type: getMaintenanceType(input.repair_type),
-                description: input.repair_type 
-                    ? `[${input.repair_type}] ${input.resolution_notes || "Ticket resolved"}`
-                    : `Ticket resolution: ${input.resolution_notes || "Completed"}`,
-                notes: partsDescription,
-                performed_by: user.id,
-                performed_at: new Date().toISOString(),
-                cost: totalCost,
-            });
+        if (!result.success) {
+            return { success: false, error: result.error };
         }
 
         revalidatePath("/tickets");

@@ -7,6 +7,9 @@ import {
     resolveGroupTarget,
 } from "@/lib/fonnte/client";
 import { resolveLocationFromTextWithAI } from "@/lib/locations/resolve-location-ai";
+import { resolveSparepartsFromTextWithAI } from "@/lib/atk/resolve-spareparts-ai";
+import { completeTicketCore } from "@/lib/tickets/complete-ticket-core";
+import type { UnitScope } from "@/lib/unit-scope";
 
 /**
  * Converts the first 8 hex characters of a UUID into a deterministic 10-digit
@@ -503,34 +506,57 @@ ${toNumericTicketCode(matchedTicket.id)}
                 const resolutionNotes = parsedNotes
                     ? `${parsedNotes} (Diselesaikan via WA oleh ${techName})`
                     : `Diselesaikan melalui WhatsApp oleh ${techName}`;
-                const nowIso = new Date().toISOString();
 
-                const { error: updErr } = await supabase
-                    .from("tickets")
-                    .update({
-                        status: "resolved",
-                        resolved_at: nowIso,
-                        resolved_by: techProfile.id,
-                        assigned_to: targetTicket.assigned_to || techProfile.id,
-                        resolution_notes: resolutionNotes,
-                        updated_at: nowIso,
-                    })
-                    .eq("id", targetTicket.id);
+                // Extract & match spareparts from technician notes via AI
+                const ticketUnit = (targetTicket.unit_scope === "ipsrs" ? "ipsrs" : "simrs") as UnitScope;
+                const { matchedParts, unmatchedNames } = parsedNotes
+                    ? await resolveSparepartsFromTextWithAI({
+                          notesText: parsedNotes,
+                          unitScope: ticketUnit,
+                      })
+                    : { matchedParts: [], unmatchedNames: [] };
 
-                if (updErr) {
+                const completionResult = await completeTicketCore({
+                    ticketId: targetTicket.id,
+                    performedByUserId: techProfile.id,
+                    resolutionNotes,
+                    parts: matchedParts.map((p) => ({
+                        item_id: p.item_id,
+                        quantity: p.quantity,
+                    })),
+                    assignIfUnassigned: true,
+                });
+
+                if (!completionResult.success) {
                     await sendWhatsAppMessage({
                         target: resolvedTarget,
-                        message: `❌ Gagal menyelesaikan tiket *${numericId}*: ${updErr.message}`,
+                        message: `❌ Gagal menyelesaikan tiket *${numericId}*: ${completionResult.error}`,
                     });
                     return NextResponse.json({ status: "selesai_update_error" });
                 }
 
+                let partsSection = "";
+                if (matchedParts.length > 0) {
+                    const lines = matchedParts.map((p) => {
+                        const warn = p.lowStockWarning ? ` ⚠️ (Stok sistem: ${p.stockQuantity})` : "";
+                        return `• ${p.name} × ${p.quantity} ${p.unit}${warn}`;
+                    });
+                    partsSection += `\n\n🧰 *Sparepart Terpakai (Tercatat):*\n${lines.join("\n")}`;
+                }
+                if (unmatchedNames.length > 0) {
+                    partsSection += `\n\n⚠️ *Belum ditemukan di gudang (cek manual):*\n${unmatchedNames.map((n) => `• ${n}`).join("\n")}`;
+                }
+
                 await sendWhatsAppMessage({
                     target: resolvedTarget,
-                    message: `✅ *TIKET SELESAI DITANGANI*\n\n🆔 *ID Tiket:*\n${numericId}\n\n📋 *Tiket:* ${targetTicket.title}\n👷 *Teknisi:* ${techName}\n📝 *Catatan:* ${resolutionNotes}\n📊 *Status:* Selesai (Resolved)`,
+                    message: `✅ *TIKET SELESAI DITANGANI*\n\n🆔 *ID Tiket:*\n${numericId}\n\n📋 *Tiket:* ${targetTicket.title}\n👷 *Teknisi:* ${techName}\n📝 *Catatan:* ${resolutionNotes}\n📊 *Status:* Selesai (Resolved)${partsSection}`,
                 });
 
-                return NextResponse.json({ status: "ticket_resolved_via_wa", ticketId: targetTicket.id });
+                return NextResponse.json({
+                    status: "ticket_resolved_via_wa",
+                    ticketId: targetTicket.id,
+                    partsCount: matchedParts.length,
+                });
             }
 
             // ============================================
