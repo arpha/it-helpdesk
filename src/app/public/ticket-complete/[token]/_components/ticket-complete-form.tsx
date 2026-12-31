@@ -1,8 +1,127 @@
 "use client";
 
-import { useState } from "react";
-import { CheckCircle2, Loader2, MapPin, Plus, UserCheck, Wrench, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Check, CheckCircle2, ChevronDown, Loader2, MapPin, Plus, Search, UserCheck, Wrench, X } from "lucide-react";
 import type { TicketCompletionContext } from "@/lib/tickets/action-token";
+
+interface SearchableOption {
+    value: string;
+    label: string;
+    sublabel?: string;
+    highlightWarn?: boolean;
+}
+
+function SearchableSelect({
+    value,
+    onChange,
+    options,
+    placeholder,
+    searchPlaceholder,
+    emptyText,
+}: {
+    value: string;
+    onChange: (val: string) => void;
+    options: SearchableOption[];
+    placeholder: string;
+    searchPlaceholder: string;
+    emptyText: string;
+}) {
+    const [open, setOpen] = useState(false);
+    const [query, setQuery] = useState("");
+    const containerRef = useRef<HTMLDivElement | null>(null);
+
+    useEffect(() => {
+        const handleOutside = (e: MouseEvent) => {
+            if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+                setOpen(false);
+            }
+        };
+        document.addEventListener("mousedown", handleOutside);
+        return () => document.removeEventListener("mousedown", handleOutside);
+    }, []);
+
+    const selected = options.find((o) => o.value === value);
+    const q = query.trim().toLowerCase();
+    const filtered = q
+        ? options.filter(
+              (o) =>
+                  o.label.toLowerCase().includes(q) ||
+                  (o.sublabel && o.sublabel.toLowerCase().includes(q))
+          )
+        : options;
+
+    return (
+        <div ref={containerRef} className="relative flex-1 min-w-0">
+            <button
+                type="button"
+                onClick={() => {
+                    setOpen((prev) => !prev);
+                    setQuery("");
+                }}
+                className="w-full flex items-center justify-between gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-left text-xs text-slate-900 hover:bg-slate-50"
+            >
+                <span className={`truncate ${selected ? "font-medium text-slate-900" : "text-slate-400"}`}>
+                    {selected ? selected.label : placeholder}
+                </span>
+                <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
+            </button>
+
+            {open && (
+                <div className="absolute left-0 right-0 z-50 mt-1 rounded-xl border border-slate-200 bg-white shadow-lg overflow-hidden">
+                    <div className="flex items-center gap-2 border-b border-slate-100 px-3 py-2 bg-slate-50/70">
+                        <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        <input
+                            type="text"
+                            autoFocus
+                            value={query}
+                            onChange={(e) => setQuery(e.target.value)}
+                            placeholder={searchPlaceholder}
+                            className="w-full bg-transparent text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none"
+                        />
+                    </div>
+                    <div className="max-h-56 overflow-y-auto divide-y divide-slate-100">
+                        {filtered.length === 0 ? (
+                            <div className="px-3 py-4 text-center text-xs text-slate-400">
+                                {emptyText}
+                            </div>
+                        ) : (
+                            filtered.map((opt) => {
+                                const isSel = opt.value === value;
+                                return (
+                                    <button
+                                        key={opt.value}
+                                        type="button"
+                                        onClick={() => {
+                                            onChange(opt.value === value ? "" : opt.value);
+                                            setOpen(false);
+                                        }}
+                                        className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 text-left text-xs hover:bg-slate-50 ${
+                                            isSel ? "bg-blue-50/60 font-semibold text-blue-900" : "text-slate-800"
+                                        }`}
+                                    >
+                                        <div className="min-w-0">
+                                            <div className="truncate">{opt.label}</div>
+                                            {opt.sublabel && (
+                                                <div
+                                                    className={`text-[11px] ${
+                                                        opt.highlightWarn ? "text-amber-700 font-medium" : "text-slate-500"
+                                                    }`}
+                                                >
+                                                    {opt.sublabel}
+                                                </div>
+                                            )}
+                                        </div>
+                                        {isSel && <Check className="w-3.5 h-3.5 text-blue-600 shrink-0" />}
+                                    </button>
+                                );
+                            })
+                        )}
+                    </div>
+                </div>
+            )}
+        </div>
+    );
+}
 
 const REPAIR_TYPES_BY_CATEGORY: Record<string, string[]> = {
     hardware: ["Repair / Replacement", "Upgrade", "Cleaning", "Inspection / Troubleshooting"],
@@ -208,18 +327,18 @@ export function TicketCompleteForm({
                         <label className="text-xs font-semibold uppercase tracking-wider text-slate-500">
                             Aset Terkait (Opsional)
                         </label>
-                        <select
+                        <SearchableSelect
                             value={assetId}
-                            onChange={(e) => setAssetId(e.target.value)}
-                            className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
-                        >
-                            <option value="">-- Tidak ada aset terkait --</option>
-                            {assets.map((a) => (
-                                <option key={a.id} value={a.id}>
-                                    {a.name} ({a.asset_code}){a.locationName ? ` - ${a.locationName}` : ""}
-                                </option>
-                            ))}
-                        </select>
+                            onChange={setAssetId}
+                            placeholder="-- Tidak ada aset terkait --"
+                            searchPlaceholder="Cari nama atau kode aset..."
+                            emptyText="Aset tidak ditemukan."
+                            options={assets.map((a) => ({
+                                value: a.id,
+                                label: `${a.name} (${a.asset_code})`,
+                                sublabel: a.locationName || undefined,
+                            }))}
+                        />
                     </div>
                 )}
 
@@ -260,22 +379,26 @@ export function TicketCompleteForm({
                         return (
                             <div key={idx} className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
                                 <div className="flex gap-2">
-                                    <select
+                                    <SearchableSelect
                                         value={part.item_id}
-                                        onChange={(e) => {
+                                        onChange={(val) => {
                                             const next = [...parts];
-                                            next[idx] = { ...next[idx], item_id: e.target.value };
+                                            next[idx] = { ...next[idx], item_id: val };
                                             setParts(next);
                                         }}
-                                        className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900"
-                                    >
-                                        <option value="">Pilih barang gudang...</option>
-                                        {items.map((item) => (
-                                            <option key={item.id} value={item.id}>
-                                                {item.name} ({item.stock_quantity <= 0 ? "Stok: 0 - Dadakan" : `Stok: ${item.stock_quantity}`})
-                                            </option>
-                                        ))}
-                                    </select>
+                                        placeholder="Pilih atau cari barang gudang..."
+                                        searchPlaceholder="Ketik nama barang..."
+                                        emptyText="Barang tidak ditemukan."
+                                        options={items.map((item) => ({
+                                            value: item.id,
+                                            label: item.name,
+                                            sublabel:
+                                                item.stock_quantity <= 0
+                                                    ? `Stok: 0 ${item.unit} (Otomatis Beli Dadakan)`
+                                                    : `Stok: ${item.stock_quantity} ${item.unit}`,
+                                            highlightWarn: item.stock_quantity <= 0,
+                                        }))}
+                                    />
                                     <input
                                         type="number"
                                         min={1}
