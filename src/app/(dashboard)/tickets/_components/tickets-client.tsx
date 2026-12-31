@@ -163,6 +163,22 @@ const repairTypeLabels: Record<string, string> = {
     "Network Configuration": "Konfigurasi Jaringan (Network Config)",
     "Network Repair / Troubleshooting": "Perbaikan Gangguan Jaringan",
     "Maintenance & Optimization": "Pemeliharaan & Optimasi Jaringan",
+    // IPSRS Repair Types
+    "Electrical Repair / Panel": "Perbaikan Panel / Instalasi Listrik",
+    "Component Replacement": "Penggantian Komponen / MCB / Lampu",
+    "Electrical Inspection": "Pengecekan Tegangan & Beban (Inspection)",
+    "AC Cleaning / Flushing": "Cuci AC & Pembersihan Filter (Cleaning)",
+    "Freon Refill / Leak Repair": "Isi Freon & Perbaikan Kebocoran",
+    "HVAC Component Repair": "Perbaikan Kompresor / Fan / Termostat",
+    "Pipe Leak Repair": "Perbaikan Pipa Bocor / Sambungan",
+    "Drain Unclogging": "Pembersihan Saluran Mampet (Cleaning)",
+    "Pump / Valve Replacement": "Penggantian Pompa / Kran / Valve",
+    "Civil / Building Repair": "Perbaikan Bangunan / Pintu / Plafon",
+    "Painting / Finishing": "Pengecatan & Perapihan",
+    "Medical Gas Leak / Valve Repair": "Perbaikan Kebocoran / Valve Gas Medis",
+    "Medical Gas Pressure Inspection": "Pengecekan Tekanan & Regulator (Inspection)",
+    "General Facility Repair": "Perbaikan Sarana Umum",
+    "Preventive Inspection": "Pemeriksaan & Pemeliharaan Berkala (Inspection)",
 };
 
 const REPAIR_TYPES_BY_CATEGORY: Record<string, string[]> = {
@@ -189,6 +205,43 @@ const REPAIR_TYPES_BY_CATEGORY: Record<string, string[]> = {
         "Network Configuration",
         "Network Repair / Troubleshooting",
         "Maintenance & Optimization",
+    ],
+    // IPSRS Categories
+    listrik: [
+        "Electrical Repair / Panel",
+        "Component Replacement",
+        "Electrical Inspection",
+        "Upgrade",
+    ],
+    hvac: [
+        "AC Cleaning / Flushing",
+        "Freon Refill / Leak Repair",
+        "HVAC Component Repair",
+        "Inspection / Troubleshooting",
+    ],
+    plumbing: [
+        "Pipe Leak Repair",
+        "Drain Unclogging",
+        "Pump / Valve Replacement",
+        "Inspection / Troubleshooting",
+    ],
+    sipil: [
+        "Civil / Building Repair",
+        "Painting / Finishing",
+        "Component Replacement",
+        "Inspection / Troubleshooting",
+    ],
+    gas_medis: [
+        "Medical Gas Leak / Valve Repair",
+        "Medical Gas Pressure Inspection",
+        "Component Replacement",
+        "Preventive Inspection",
+    ],
+    sarana_lain: [
+        "General Facility Repair",
+        "Component Replacement",
+        "Cleaning",
+        "Preventive Inspection",
     ],
 };
 
@@ -2066,14 +2119,37 @@ export function TicketsClient() {
                         {/* Kategori Tiket */}
                         <div className="space-y-1.5">
                             <Label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Kategori Tiket</Label>
-                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                                {[
-                                    { key: "hardware", label: "Hardware", icon: Laptop },
-                                    { key: "software", label: "Software", icon: Box },
-                                    { key: "data", label: "Data", icon: Database },
-                                    { key: "network", label: "Jaringan", icon: Network },
-                                ].map((cat) => {
-                                    const Icon = cat.icon;
+                            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                                {(dynamicCategories && dynamicCategories.filter((c) => c.is_active).length > 0
+                                    ? dynamicCategories
+                                          .filter((c) => c.is_active)
+                                          .map((c) => ({ key: c.slug, label: c.name }))
+                                    : unitScope === "ipsrs"
+                                      ? [
+                                            { key: "listrik", label: "Kelistrikan & Panel" },
+                                            { key: "hvac", label: "AC & Tata Udara (HVAC)" },
+                                            { key: "plumbing", label: "Plumbing & Air Bersih" },
+                                            { key: "sipil", label: "Bangunan & Sipil" },
+                                            { key: "gas_medis", label: "Gas Medis & Utilitas" },
+                                            { key: "sarana_lain", label: "Sarana Lainnya" },
+                                        ]
+                                      : [
+                                            { key: "hardware", label: "Hardware" },
+                                            { key: "software", label: "Software" },
+                                            { key: "data", label: "Data" },
+                                            { key: "network", label: "Jaringan" },
+                                        ]
+                                ).map((cat) => {
+                                    const Icon =
+                                        cat.key === "hardware"
+                                            ? Laptop
+                                            : cat.key === "software"
+                                              ? Box
+                                              : cat.key === "data"
+                                                ? Database
+                                                : cat.key === "network"
+                                                  ? Network
+                                                  : Tag;
                                     const isSelected = completeCategory === cat.key;
                                     return (
                                         <button
@@ -2092,7 +2168,7 @@ export function TicketsClient() {
                                             )}
                                         >
                                             <Icon className="h-3.5 w-3.5 shrink-0" />
-                                            <span>{cat.label}</span>
+                                            <span className="truncate">{cat.label}</span>
                                         </button>
                                     );
                                 })}
