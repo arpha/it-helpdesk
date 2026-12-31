@@ -19,7 +19,7 @@ import type { IpsrsQueuePayload, IpsrsQueueTicket } from "@/lib/ipsrs-queue";
 import { TicketQueueCard } from "./ticket-queue-card";
 import { useTvAnnouncer } from "./use-tv-announcer";
 
-const POLL_INTERVAL_MS = 20000;
+const POLL_INTERVAL_MS = 8000;
 const ROLL_SPEED_DOWN_PX_PER_SEC = 28;
 const ROLL_SPEED_UP_PX_PER_SEC = 180;
 const PAUSE_AT_EDGE_MS = 2200;
@@ -207,6 +207,7 @@ export function IpsrsTvBoard({ initialData }: { initialData: IpsrsQueuePayload }
     const [highlightedIds, setHighlightedIds] = useState<Set<string>>(new Set());
 
     const prevStatusMapRef = useRef<Map<string, string>>(buildStatusMap(initialData));
+    const isFetchingRef = useRef(false);
     const { soundEnabled, toggleSound, isSpeaking, currentText, enqueueAnnouncement } =
         useTvAnnouncer();
 
@@ -247,7 +248,7 @@ export function IpsrsTvBoard({ initialData }: { initialData: IpsrsQueuePayload }
                     const tech = t.technicianName || "teknisi IPSRS";
                     enqueueAnnouncement(
                         `proc-${t.id}`,
-                        `Tiket kode ${t.shortCode} ${loc} sedang diproses oleh ${tech}.`
+                        `Perhatian, tiket kode ${t.shortCode} ${loc}, keluhan ${t.title}, sekarang sedang diproses oleh ${tech}.`
                     );
                 }
             }
@@ -257,9 +258,10 @@ export function IpsrsTvBoard({ initialData }: { initialData: IpsrsQueuePayload }
                 if (prevStatus && prevStatus !== "resolved") {
                     highlightTicket(t.id);
                     const loc = t.locationName ? `di ${t.locationName}` : "";
+                    const tech = t.technicianName ? ` oleh ${t.technicianName}` : "";
                     enqueueAnnouncement(
                         `res-${t.id}`,
-                        `Tiket kode ${t.shortCode} ${loc} telah selesai ditangani.`
+                        `Tiket kode ${t.shortCode} ${loc}, keluhan ${t.title}, telah selesai ditangani${tech}.`
                     );
                 }
             }
@@ -270,6 +272,8 @@ export function IpsrsTvBoard({ initialData }: { initialData: IpsrsQueuePayload }
     );
 
     const fetchLatest = useCallback(async () => {
+        if (isFetchingRef.current) return;
+        isFetchingRef.current = true;
         try {
             const res = await fetch("/api/public/ipsrs-queue", { cache: "no-store" });
             if (!res.ok) return;
@@ -278,6 +282,8 @@ export function IpsrsTvBoard({ initialData }: { initialData: IpsrsQueuePayload }
             setData(nextData);
         } catch (err) {
             console.error("Failed to refresh IPSRS queue:", err);
+        } finally {
+            isFetchingRef.current = false;
         }
     }, [detectChangesAndAnnounce]);
 
@@ -395,7 +401,7 @@ export function IpsrsTvBoard({ initialData }: { initialData: IpsrsQueuePayload }
                         }`}
                     >
                         <Wifi className="w-3.5 h-3.5" />
-                        <span>{isRealtimeConnected ? "LIVE REALTIME" : "AUTO SYNC 20s"}</span>
+                        <span>{isRealtimeConnected ? "LIVE REALTIME" : "AUTO SYNC 8s"}</span>
                     </div>
 
                     <button
