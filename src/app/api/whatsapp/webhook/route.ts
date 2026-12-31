@@ -165,7 +165,8 @@ export async function POST(request: NextRequest) {
         const hasHelpdeskTag = lowerMsg.includes("#halokangit");
         const hasIpsrsTag = lowerMsg.includes("#puntenipsrs");
         const hasCheckTag = lowerMsg.includes("#cektiket");
-        const hasAnyTag = hasHelpdeskTag || hasIpsrsTag || hasCheckTag;
+        const hasManggaTag = /(?:^|\s)#mangga(?:\s|$)/i.test(message);
+        const hasAnyTag = hasHelpdeskTag || hasIpsrsTag || hasCheckTag || hasManggaTag;
 
         if (isGroupMessage || hasAnyTag) {
             // Ignore group messages without any recognized tag to prevent bot spam
@@ -277,6 +278,106 @@ export async function POST(request: NextRequest) {
                 });
 
                 return NextResponse.json({ status: "ticket_status_sent" });
+            }
+
+            // ============================================
+            // HANDLER: #mangga [ID Tiket opsional] (Ambil / Alihkan Tugas ke Teknisi)
+            // ============================================
+            if (hasManggaTag) {
+                const resolvedTarget = await resolveGroupTarget(sender, senderPhone);
+                const formattedSender = formatPhoneNumber(senderPhone);
+                const last9Digits = formattedSender.slice(-9);
+
+                const { data: techProfile } = await supabase
+                    .from("profiles")
+                    .select("id, full_name, role, is_active")
+                    .ilike("whatsapp_phone", `%${last9Digits}`)
+                    .in("role", ["admin", "staff_it", "manager_it", "staff_ipsrs", "manager_ipsrs"])
+                    .neq("is_active", false)
+                    .limit(1)
+                    .single();
+
+                if (!techProfile) {
+                    await sendWhatsAppMessage({
+                        target: resolvedTarget,
+                        message: `❌ Maaf, nomor WA Anda (*+${formattedSender}*) belum terdaftar sebagai Teknisi IT / IPSRS aktif.`,
+                    });
+                    return NextResponse.json({ status: "mangga_unauthorized" });
+                }
+
+                const allowedUnits =
+                    techProfile.role === "staff_ipsrs" || techProfile.role === "manager_ipsrs"
+                        ? ["ipsrs"]
+                        : techProfile.role === "staff_it" || techProfile.role === "manager_it"
+                          ? ["simrs"]
+                          : ["simrs", "ipsrs"];
+
+                const cmdMatch = message.match(/#mangga\s+([a-zA-Z0-9-]{6,36})/i);
+                const explicitIdLower = cmdMatch?.[1]?.toLowerCase() || null;
+
+                let ticketQuery = supabase
+                    .from("tickets")
+                    .select("id, title, status, unit_scope, assigned_to, created_at, assignee:profiles!tickets_assigned_to_fkey(full_name)")
+                    .in("unit_scope", allowedUnits)
+                    .order("created_at", { ascending: false })
+                    .limit(80);
+
+                if (!explicitIdLower) {
+                    ticketQuery = ticketQuery.in("status", ["open", "in_progress"]);
+                }
+
+                const { data: candidateTickets, error: ticketQueryErr } = await ticketQuery;
+                if (ticketQueryErr || !candidateTickets) {
+                    await sendWhatsAppMessage({
+                        target: resolvedTarget,
+                        message: "❌ Gagal mengambil data tiket. Silakan coba lagi.",
+                    });
+                    return NextResponse.json({ status: "mangga_query_error" });
+                }
+
+                const targetTicket = explicitIdLower
+                    ? candidateTickets.find((t) => t.id.toLowerCase().startsWith(explicitIdLower)) || null
+                    : candidateTickets[0] || null;
+
+                if (!targetTicket) {
+                    await sendWhatsAppMessage({
+                        target: resolvedTarget,
+                        message: explicitIdLower
+                            ? `❌ Tiket dengan ID *${explicitIdLower.toUpperCase()}* tidak ditemukan pada unit Anda.`
+                            : "✅ Tidak ada tiket aktif yang menunggu/diproses saat ini.",
+                    });
+                    return NextResponse.json({ status: "mangga_ticket_not_found" });
+                }
+
+                const shortId = targetTicket.id.slice(0, 8).toUpperCase();
+                const techName = techProfile.full_name || "Teknisi";
+                const prevAssignee = (
+                    targetTicket.assignee as unknown as { full_name?: string } | null
+                )?.full_name;
+
+                const { error: updErr } = await supabase
+                    .from("tickets")
+                    .update({
+                        assigned_to: techProfile.id,
+                        status: "in_progress",
+                        updated_at: new Date().toISOString(),
+                    })
+                    .eq("id", targetTicket.id);
+
+                if (updErr) {
+                    await sendWhatsAppMessage({
+                        target: resolvedTarget,
+                        message: `❌ Gagal mengalihkan tiket *${shortId}*: ${updErr.message}`,
+                    });
+                    return NextResponse.json({ status: "mangga_update_error" });
+                }
+
+                await sendWhatsAppMessage({
+                    target: resolvedTarget,
+                    message: `🙋 *TIKET DIALIHKAN KE ${techName.toUpperCase()}*\n\n🆔 *ID:* ${shortId}\n📋 *Tiket:* ${targetTicket.title}${prevAssignee && prevAssignee !== techName ? `\n🔄 *Sebelumnya:* ${prevAssignee}` : ""}\n📊 *Status:* Diproses (In Progress)`,
+                });
+
+                return NextResponse.json({ status: "ticket_reassigned_via_mangga", ticketId: targetTicket.id });
             }
 
             // ============================================
@@ -414,7 +515,9 @@ export async function POST(request: NextRequest) {
 🏢 *Unit:* ${unitName}
 📝 *Kendala:* ${aduanText}
 
-Aduan Anda telah terdaftar di ${unitDisplayName}.${assigneeId ? `\n✅ Tiket sudah ditugaskan ke Teknisi ${unitDisplayName}.` : ""}`;
+Aduan Anda telah terdaftar di ${unitDisplayName}.${assigneeId ? `\n✅ Tiket ditugaskan ke Teknisi ${unitDisplayName}.` : ""}
+
+_Ambil alih tugas:_ balas *#mangga ${ticketIdShort}*`;
 
             // 4. Send response message to WhatsApp Group (Instant & Fast)
             const resolvedTarget = await resolveGroupTarget(sender, senderPhone);
