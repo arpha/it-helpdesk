@@ -18,13 +18,13 @@ function playNotificationChime(): Promise<void> {
             const ctx = new AudioCtx();
             const now = ctx.currentTime;
 
-            const playTone = (freq: number, start: number, duration: number) => {
+            const playTone = (freq: number, start: number, duration: number, peak = 0.22) => {
                 const osc = ctx.createOscillator();
                 const gain = ctx.createGain();
-                osc.type = "sine";
+                osc.type = "triangle";
                 osc.frequency.setValueAtTime(freq, start);
                 gain.gain.setValueAtTime(0.001, start);
-                gain.gain.exponentialRampToValueAtTime(0.18, start + 0.03);
+                gain.gain.exponentialRampToValueAtTime(peak, start + 0.03);
                 gain.gain.exponentialRampToValueAtTime(0.001, start + duration);
                 osc.connect(gain);
                 gain.connect(ctx.destination);
@@ -32,13 +32,17 @@ function playNotificationChime(): Promise<void> {
                 osc.stop(start + duration);
             };
 
-            playTone(587.33, now, 0.22); // D5
-            playTone(880.0, now + 0.16, 0.32); // A5
+            // Pleasant 4-note announcement chime (C5 - E5 - G5 - C6)
+            playTone(523.25, now, 0.28);
+            playTone(659.25, now + 0.22, 0.28);
+            playTone(783.99, now + 0.44, 0.28);
+            playTone(1046.5, now + 0.66, 0.55, 0.26);
 
+            // Wait for chime + brief 350ms pause before speaking
             setTimeout(() => {
                 ctx.close().catch(() => {});
                 resolve();
-            }, 520);
+            }, 1550);
         } catch {
             resolve();
         }
@@ -54,7 +58,7 @@ function speakWithWebSpeech(text: string): Promise<void> {
         window.speechSynthesis.cancel();
         const utterance = new SpeechSynthesisUtterance(text);
         utterance.lang = "id-ID";
-        utterance.rate = 0.96;
+        utterance.rate = 0.85;
         utterance.pitch = 1.0;
 
         const voices = window.speechSynthesis.getVoices();
@@ -63,7 +67,7 @@ function speakWithWebSpeech(text: string): Promise<void> {
             utterance.voice = idVoice;
         }
 
-        const safetyTimer = setTimeout(resolve, 15000);
+        const safetyTimer = setTimeout(resolve, 20000);
         utterance.onend = () => {
             clearTimeout(safetyTimer);
             resolve();
@@ -91,6 +95,7 @@ async function speakText(text: string): Promise<void> {
             const blobUrl = URL.createObjectURL(blob);
             await new Promise<void>((resolve) => {
                 const audio = new Audio(blobUrl);
+                audio.playbackRate = 0.9;
                 const cleanup = () => {
                     URL.revokeObjectURL(blobUrl);
                     resolve();

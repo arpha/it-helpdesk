@@ -19,9 +19,10 @@ import type { IpsrsQueuePayload, IpsrsQueueTicket } from "@/lib/ipsrs-queue";
 import { TicketQueueCard } from "./ticket-queue-card";
 import { useTvAnnouncer } from "./use-tv-announcer";
 
-const ITEMS_PER_PAGE = 5;
-const PAGE_CYCLE_MS = 9000;
 const POLL_INTERVAL_MS = 20000;
+const ROLL_SPEED_DOWN_PX_PER_SEC = 28;
+const ROLL_SPEED_UP_PX_PER_SEC = 180;
+const PAUSE_AT_EDGE_MS = 2200;
 
 interface QueueColumnProps {
     title: string;
@@ -30,7 +31,6 @@ interface QueueColumnProps {
     tickets: IpsrsQueueTicket[];
     accentColor: "amber" | "blue" | "emerald";
     icon: React.ReactNode;
-    page: number;
     highlightedIds: Set<string>;
     emptyMessage: string;
 }
@@ -42,16 +42,85 @@ function QueueColumn({
     tickets,
     accentColor,
     icon,
-    page,
     highlightedIds,
     emptyMessage,
 }: QueueColumnProps) {
-    const totalPages = Math.max(1, Math.ceil(tickets.length / ITEMS_PER_PAGE));
-    const currentPage = page % totalPages;
-    const visibleTickets = tickets.slice(
-        currentPage * ITEMS_PER_PAGE,
-        (currentPage + 1) * ITEMS_PER_PAGE
-    );
+    const scrollRef = useRef<HTMLDivElement | null>(null);
+    const [isPaused, setIsPaused] = useState(false);
+    const [isOverflowing, setIsOverflowing] = useState(false);
+
+    useEffect(() => {
+        const el = scrollRef.current;
+        if (!el) return;
+
+        const checkOverflow = () => {
+            setIsOverflowing(el.scrollHeight > el.clientHeight + 4);
+        };
+
+        checkOverflow();
+        const resizeObs = new ResizeObserver(checkOverflow);
+        resizeObs.observe(el);
+
+        let rafId = 0;
+        let lastTime = performance.now();
+        let phase: "pause_top" | "down" | "pause_bottom" | "up" = "pause_top";
+        let pauseElapsed = 0;
+        let virtualTop = el.scrollTop;
+
+        const tick = (now: number) => {
+            const dtMs = Math.min(now - lastTime, 100);
+            lastTime = now;
+
+            const maxScroll = el.scrollHeight - el.clientHeight;
+            if (maxScroll <= 4 || isPaused) {
+                virtualTop = el.scrollTop;
+                rafId = requestAnimationFrame(tick);
+                return;
+            }
+
+            if (phase === "pause_top") {
+                pauseElapsed += dtMs;
+                if (pauseElapsed >= PAUSE_AT_EDGE_MS) {
+                    pauseElapsed = 0;
+                    phase = "down";
+                }
+            } else if (phase === "down") {
+                virtualTop += (ROLL_SPEED_DOWN_PX_PER_SEC * dtMs) / 1000;
+                if (virtualTop >= maxScroll) {
+                    virtualTop = maxScroll;
+                    el.scrollTop = maxScroll;
+                    phase = "pause_bottom";
+                    pauseElapsed = 0;
+                } else {
+                    el.scrollTop = virtualTop;
+                }
+            } else if (phase === "pause_bottom") {
+                pauseElapsed += dtMs;
+                if (pauseElapsed >= PAUSE_AT_EDGE_MS) {
+                    pauseElapsed = 0;
+                    phase = "up";
+                }
+            } else if (phase === "up") {
+                virtualTop -= (ROLL_SPEED_UP_PX_PER_SEC * dtMs) / 1000;
+                if (virtualTop <= 0) {
+                    virtualTop = 0;
+                    el.scrollTop = 0;
+                    phase = "pause_top";
+                    pauseElapsed = 0;
+                } else {
+                    el.scrollTop = virtualTop;
+                }
+            }
+
+            rafId = requestAnimationFrame(tick);
+        };
+
+        rafId = requestAnimationFrame(tick);
+        return () => {
+            cancelAnimationFrame(rafId);
+            resizeObs.disconnect();
+        };
+    }, [tickets.length, isPaused]);
 
     const headerColors = {
         amber: "border-amber-500/40 bg-amber-500/10 text-amber-300",
@@ -66,8 +135,14 @@ function QueueColumn({
     }[accentColor];
 
     return (
-        <section className="flex flex-col rounded-2xl border border-slate-800 bg-slate-900/50 overflow-hidden min-h-0">
-            <div className={`px-5 py-4 border-b flex items-center justify-between gap-3 ${headerColors}`}>
+        <section
+            className="flex flex-col rounded-2xl border border-slate-800 bg-slate-900/50 overflow-hidden min-h-0"
+            onMouseEnter={() => setIsPaused(true)}
+            onMouseLeave={() => setIsPaused(false)}
+            onTouchStart={() => setIsPaused(true)}
+            onTouchEnd={() => setIsPaused(false)}
+        >
+            <div className={`px-5 py-4 border-b flex items-center justify-between gap-3 shrink-0 ${headerColors}`}>
                 <div className="flex items-center gap-3 min-w-0">
                     <div className="p-2 rounded-xl bg-slate-950/50 shrink-0">{icon}</div>
                     <div className="min-w-0">
@@ -78,9 +153,9 @@ function QueueColumn({
                     </div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
-                    {totalPages > 1 && (
-                        <span className="text-xs font-mono px-2 py-1 rounded bg-slate-950/60 text-slate-300 border border-slate-700">
-                            Hal {currentPage + 1}/{totalPages}
+                    {isOverflowing && (
+                        <span className="text-[11px] font-medium px-2 py-0.5 rounded bg-slate-950/60 text-slate-300 border border-slate-700">
+                            {isPaused ? "Jeda" : "Auto-Roll"}
                         </span>
                     )}
                     <span
@@ -91,8 +166,11 @@ function QueueColumn({
                 </div>
             </div>
 
-            <div className="flex-1 p-4 space-y-3 overflow-hidden">
-                {visibleTickets.length === 0 ? (
+            <div
+                ref={scrollRef}
+                className="flex-1 p-4 space-y-3 overflow-y-auto [scrollbar-width:thin] [scrollbar-color:#334155_transparent]"
+            >
+                {tickets.length === 0 ? (
                     <div className="h-full min-h-[260px] flex flex-col items-center justify-center text-center text-slate-500 px-6">
                         <div className="w-12 h-12 rounded-full bg-slate-800/70 flex items-center justify-center mb-3">
                             {icon}
@@ -100,7 +178,7 @@ function QueueColumn({
                         <p className="text-base font-medium text-slate-400">{emptyMessage}</p>
                     </div>
                 ) : (
-                    visibleTickets.map((ticket) => (
+                    tickets.map((ticket) => (
                         <TicketQueueCard
                             key={ticket.id}
                             ticket={ticket}
@@ -124,7 +202,6 @@ function buildStatusMap(payload: IpsrsQueuePayload): Map<string, string> {
 export function IpsrsTvBoard({ initialData }: { initialData: IpsrsQueuePayload }) {
     const [data, setData] = useState<IpsrsQueuePayload>(initialData);
     const [now, setNow] = useState<Date>(() => new Date());
-    const [pageTick, setPageTick] = useState(0);
     const [isRealtimeConnected, setIsRealtimeConnected] = useState(false);
     const [isFullscreen, setIsFullscreen] = useState(false);
     const [highlightedIds, setHighlightedIds] = useState<Set<string>>(new Set());
@@ -210,12 +287,6 @@ export function IpsrsTvBoard({ initialData }: { initialData: IpsrsQueuePayload }
         return () => clearInterval(timer);
     }, []);
 
-    // Auto-pagination cycle (every 9s)
-    useEffect(() => {
-        const timer = setInterval(() => setPageTick((p) => p + 1), PAGE_CYCLE_MS);
-        return () => clearInterval(timer);
-    }, []);
-
     // Polling fallback (every 20s)
     useEffect(() => {
         const timer = setInterval(() => {
@@ -289,7 +360,7 @@ export function IpsrsTvBoard({ initialData }: { initialData: IpsrsQueuePayload }
     );
 
     return (
-        <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col p-4 lg:p-6 gap-4 select-none">
+        <div className="min-h-screen lg:h-screen lg:overflow-hidden bg-slate-950 text-slate-100 flex flex-col p-4 lg:p-6 gap-4 select-none">
             {/* Top Header Bar */}
             <header className="rounded-2xl border border-slate-800 bg-slate-900/90 px-5 py-3.5 flex flex-wrap items-center justify-between gap-4 shadow-lg">
                 <div className="flex items-center gap-4">
@@ -385,7 +456,6 @@ export function IpsrsTvBoard({ initialData }: { initialData: IpsrsQueuePayload }
                     tickets={data.queues.incoming}
                     accentColor="amber"
                     icon={<Inbox className="w-6 h-6 text-amber-400" />}
-                    page={pageTick}
                     highlightedIds={highlightedIds}
                     emptyMessage="Tidak ada antrian tiket masuk"
                 />
@@ -397,7 +467,6 @@ export function IpsrsTvBoard({ initialData }: { initialData: IpsrsQueuePayload }
                     tickets={data.queues.inProgress}
                     accentColor="blue"
                     icon={<Clock className="w-6 h-6 text-sky-400" />}
-                    page={pageTick}
                     highlightedIds={highlightedIds}
                     emptyMessage="Belum ada tiket yang sedang diproses"
                 />
@@ -409,7 +478,6 @@ export function IpsrsTvBoard({ initialData }: { initialData: IpsrsQueuePayload }
                     tickets={data.queues.resolvedToday}
                     accentColor="emerald"
                     icon={<CheckCircle2 className="w-6 h-6 text-emerald-400" />}
-                    page={pageTick}
                     highlightedIds={highlightedIds}
                     emptyMessage="Belum ada tiket selesai hari ini"
                 />
