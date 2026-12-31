@@ -254,7 +254,7 @@ export async function POST(request: NextRequest) {
 
                 let statusMessage = `📋 *STATUS TIKET*
 
-🆔 *ID:* ${matchedTicket.id.slice(0, 8).toUpperCase()}
+🆔 *ID Tiket:* \`${matchedTicket.id.slice(0, 8).toUpperCase()}\`
 📌 *Judul:* ${matchedTicket.title}
 📊 *Status:* ${ticketStatus}
 ⚡ *Prioritas:* ${ticketPriority}
@@ -376,7 +376,7 @@ export async function POST(request: NextRequest) {
 
                 await sendWhatsAppMessage({
                     target: resolvedTarget,
-                    message: `🙋 *TIKET DIALIHKAN KE ${techName.toUpperCase()}*\n\n🆔 *ID:* ${shortId}\n📋 *Tiket:* ${targetTicket.title}${prevAssignee && prevAssignee !== techName ? `\n🔄 *Sebelumnya:* ${prevAssignee}` : ""}\n📊 *Status:* Diproses (In Progress)\n\n_Selesaikan tiket:_ balas *#selesai ${shortId} [catatan]*`,
+                    message: `🙋 *TIKET DIALIHKAN KE ${techName.toUpperCase()}*\n\n🆔 *ID Tiket:* \`${shortId}\`\n📋 *Tiket:* ${targetTicket.title}${prevAssignee && prevAssignee !== techName ? `\n🔄 *Sebelumnya:* ${prevAssignee}` : ""}\n📊 *Status:* Diproses (In Progress)\n\nSelesaikan tiket:\n\`\`\`#selesai ${shortId}\`\`\``,
                 });
 
                 return NextResponse.json({ status: "ticket_reassigned_via_mangga", ticketId: targetTicket.id });
@@ -498,7 +498,7 @@ export async function POST(request: NextRequest) {
 
                 await sendWhatsAppMessage({
                     target: resolvedTarget,
-                    message: `✅ *TIKET SELESAI DITANGANI*\n\n🆔 *ID:* ${shortId}\n📋 *Tiket:* ${targetTicket.title}\n👷 *Teknisi:* ${techName}\n📝 *Catatan:* ${resolutionNotes}\n📊 *Status:* Selesai (Resolved)`,
+                    message: `✅ *TIKET SELESAI DITANGANI*\n\n🆔 *ID Tiket:* \`${shortId}\`\n📋 *Tiket:* ${targetTicket.title}\n👷 *Teknisi:* ${techName}\n📝 *Catatan:* ${resolutionNotes}\n📊 *Status:* Selesai (Resolved)`,
                 });
 
                 return NextResponse.json({ status: "ticket_resolved_via_wa", ticketId: targetTicket.id });
@@ -607,14 +607,18 @@ export async function POST(request: NextRequest) {
             // 5. Send response message to WhatsApp Group
             const replyMessage = `🎫 *TIKET ${unitDisplayName.toUpperCase()} BERHASIL DIBUAT!*
 
-🆔 *ID Tiket:* ${ticketIdShort}
+🆔 *ID Tiket:* \`${ticketIdShort}\`
 👤 *Pelapor:* ${reporterName}
 🏢 *Unit:* ${displayUnit}
 📝 *Kendala:* ${aduanText}
 
 Aduan Anda telah terdaftar di ${unitDisplayName} (Menunggu penanganan teknisi).
 
-_Ambil alih tugas:_ balas *#mangga ${ticketIdShort}*`;
+Ambil alih tugas:
+\`\`\`#mangga ${ticketIdShort}\`\`\`
+
+Selesaikan tugas:
+\`\`\`#selesai ${ticketIdShort}\`\`\``;
 
             // 4. Send response message to WhatsApp Group (Instant & Fast)
             const resolvedTarget = await resolveGroupTarget(sender, senderPhone);
@@ -902,7 +906,7 @@ async function handleConversation(
             target: phone,
             message: `✅ *TICKET BERHASIL DIBUAT!*
 
-🆔 *ID:* ${ticketId}
+🆔 *ID Tiket:* \`${ticketId}\`
 📂 *Kategori:* ${data.category}
 ⚡ *Prioritas:* ${data.priority}
 📝 *Deskripsi:* ${data.description}
