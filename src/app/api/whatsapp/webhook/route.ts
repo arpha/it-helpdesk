@@ -385,7 +385,9 @@ export async function POST(request: NextRequest) {
             // ============================================
             const targetUnit = hasIpsrsTag ? "ipsrs" : "simrs";
             const unitDisplayName = hasIpsrsTag ? "IPSRS" : "IT Helpdesk";
-            const techRoleFilter = hasIpsrsTag ? ["staff_ipsrs", "admin"] : ["staff_it", "admin"];
+            const techRoleFilter = hasIpsrsTag
+                ? ["staff_ipsrs", "manager_ipsrs"]
+                : ["staff_it", "admin"];
 
             // 1. Parse ticket info from the message
             const nameMatch = message.match(/Nama\s*:\s*(.+)/i);

@@ -58,7 +58,7 @@ export function resolveEffectiveUnit(
 }
 
 export function getTechnicianRolesForUnit(unit: UnitScope): string[] {
-    return unit === "ipsrs" ? ["staff_ipsrs", "admin"] : ["staff_it", "admin"];
+    return unit === "ipsrs" ? ["staff_ipsrs", "manager_ipsrs"] : ["staff_it", "admin"];
 }
 
 export function getManagerRolesForUnit(unit: UnitScope): string[] {
