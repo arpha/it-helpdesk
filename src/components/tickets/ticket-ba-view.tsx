@@ -273,27 +273,32 @@ export function TicketBaView({
                 </div>
 
                 {/* Signature Section */}
-                <div className="pt-4 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-6 items-end">
+                <div className="pt-4 border-t border-slate-200 grid grid-cols-2 gap-4 sm:gap-8 items-start">
                     {/* Technician */}
-                    <div className="text-center space-y-2">
+                    <div className="text-center flex flex-col">
                         <div className="text-xs text-slate-500">Teknisi Pelaksana,</div>
-                        <div className="h-24 flex items-center justify-center">
+                        <div className="h-24 flex items-center justify-center my-2">
                             <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-full">
                                 <FileText className="w-3.5 h-3.5" />
                                 Terverifikasi Sistem
                             </span>
                         </div>
-                        <div className="border-t border-slate-300 pt-1.5 font-semibold text-sm">
-                            {ba.technicianName}
+                        <div className="border-t border-slate-300 pt-1.5">
+                            <div className="font-semibold text-sm">{ba.technicianName}</div>
+                            {ba.resolvedAt && (
+                                <div className="text-[11px] text-slate-400">
+                                    {formatBaDate(ba.resolvedAt)} WIB
+                                </div>
+                            )}
                         </div>
                     </div>
 
                     {/* Requester Signature */}
-                    <div className="text-center space-y-2">
+                    <div className="text-center flex flex-col">
                         <div className="text-xs text-slate-500">Pemohon / Mengetahui Ruangan,</div>
                         {ba.requesterSignatureUrl ? (
                             <>
-                                <div className="h-24 flex items-center justify-center">
+                                <div className="h-24 flex items-center justify-center my-2">
                                     {/* eslint-disable-next-line @next/next/no-img-element */}
                                     <img
                                         src={ba.requesterSignatureUrl}
@@ -313,9 +318,16 @@ export function TicketBaView({
                                 </div>
                             </>
                         ) : (
-                            <div className="h-24 flex items-center justify-center text-xs text-amber-700 bg-amber-50/70 rounded-xl border border-dashed border-amber-300 px-3">
-                                Menunggu Tanda Tangan Pemohon
-                            </div>
+                            <>
+                                <div className="h-24 flex items-center justify-center my-2 text-xs text-amber-700 bg-amber-50/70 rounded-xl border border-dashed border-amber-300 px-3">
+                                    Menunggu Tanda Tangan Pemohon
+                                </div>
+                                <div className="border-t border-slate-300 pt-1.5">
+                                    <div className="font-semibold text-sm text-slate-400">
+                                        {ba.requesterName || "Pemohon"}
+                                    </div>
+                                </div>
+                            </>
                         )}
                     </div>
                 </div>

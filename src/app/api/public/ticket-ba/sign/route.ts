@@ -5,7 +5,6 @@ import {
     hashBaSignToken,
     uploadBaSignaturePng,
 } from "@/lib/tickets/ba-helper";
-import { formatPhoneNumber, sendWhatsAppMessage } from "@/lib/fonnte/client";
 import type { UnitScope } from "@/lib/unit-scope";
 
 interface SignBaPayload {
@@ -86,36 +85,6 @@ export async function POST(request: NextRequest) {
 
         if (updErr) {
             return NextResponse.json({ error: updErr.message }, { status: 500 });
-        }
-
-        // Notify requester via WA if phone is available
-        try {
-            const descMatch = ticket.description?.match(/Pengirim\s*\(WA\)\s*:\s*(\+?\d[\d\s-]{7,18})/i);
-            let targetPhone: string | null = descMatch?.[1]
-                ? formatPhoneNumber(descMatch[1].replace(/\D/g, ""))
-                : null;
-
-            if (!targetPhone && (ticket.requester_id || ticket.created_by)) {
-                const { data: prof } = await supabase
-                    .from("profiles")
-                    .select("whatsapp_phone")
-                    .eq("id", ticket.requester_id || ticket.created_by)
-                    .single();
-                if (prof?.whatsapp_phone) {
-                    targetPhone = formatPhoneNumber(prof.whatsapp_phone);
-                }
-            }
-
-            if (targetPhone) {
-                const appBaseUrl =
-                    process.env.NEXT_PUBLIC_APP_URL?.replace(/\/$/, "") || request.nextUrl.origin;
-                await sendWhatsAppMessage({
-                    target: targetPhone,
-                    message: `📄 *BERITA ACARA DITANDATANGANI*\n\nNo. BA: *${baNumber}*\nTiket: ${ticket.title}\nDitandatangani oleh: ${signerName}\n\nLihat / Cetak BA:\n${appBaseUrl}/public/ticket-ba/${ticket.id}`,
-                });
-            }
-        } catch (notifyErr) {
-            console.warn("BA signed WA notify failed:", notifyErr);
         }
 
         return NextResponse.json({
