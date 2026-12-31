@@ -8,6 +8,7 @@ import {
 } from "@/lib/fonnte/client";
 import { resolveLocationFromTextWithAI } from "@/lib/locations/resolve-location-ai";
 import { resolveSparepartsFromTextWithAI } from "@/lib/atk/resolve-spareparts-ai";
+import { createEmergencyPurchaseForTicket } from "@/lib/atk/emergency-purchase";
 import { completeTicketCore } from "@/lib/tickets/complete-ticket-core";
 import type { UnitScope } from "@/lib/unit-scope";
 
@@ -509,21 +510,57 @@ ${toNumericTicketCode(matchedTicket.id)}
 
                 // Extract & match spareparts from technician notes via AI
                 const ticketUnit = (targetTicket.unit_scope === "ipsrs" ? "ipsrs" : "simrs") as UnitScope;
-                const { matchedParts, unmatchedNames } = parsedNotes
+                const sparepartRes = parsedNotes
                     ? await resolveSparepartsFromTextWithAI({
                           notesText: parsedNotes,
                           unitScope: ticketUnit,
                       })
-                    : { matchedParts: [], unmatchedNames: [] };
+                    : {
+                          matchedParts: [],
+                          unmatchedItems: [],
+                          unmatchedNames: [],
+                          isEmergencyMentioned: false,
+                      };
+
+                const { matchedParts, unmatchedItems, unmatchedNames, isEmergencyMentioned } =
+                    sparepartRes;
+                const hasShortfall = matchedParts.some((p) => p.lowStockWarning);
+
+                // Scenario A Mode 1: Auto-log emergency purchase if #dadakan / price mentioned and stock is short or item is new
+                let emergencyPurchasedLines: Awaited<
+                    ReturnType<typeof createEmergencyPurchaseForTicket>
+                >["purchasedLines"] = [];
+                const extraPartsFromNewItems: { item_id: string; quantity: number }[] = [];
+
+                if (isEmergencyMentioned && (hasShortfall || unmatchedItems.length > 0)) {
+                    const emergencyRes = await createEmergencyPurchaseForTicket({
+                        ticketId: targetTicket.id,
+                        ticketShortCode: numericId,
+                        unitScope: ticketUnit,
+                        performedByUserId: techProfile.id,
+                        matchedParts,
+                        unmatchedItems,
+                        notes: parsedNotes,
+                    });
+                    if (emergencyRes.success) {
+                        emergencyPurchasedLines = emergencyRes.purchasedLines;
+                        extraPartsFromNewItems.push(...emergencyRes.createdItemIds);
+                    }
+                }
+
+                const allPartsForTicket = [
+                    ...matchedParts.map((p) => ({
+                        item_id: p.item_id,
+                        quantity: p.quantity,
+                    })),
+                    ...extraPartsFromNewItems,
+                ];
 
                 const completionResult = await completeTicketCore({
                     ticketId: targetTicket.id,
                     performedByUserId: techProfile.id,
                     resolutionNotes,
-                    parts: matchedParts.map((p) => ({
-                        item_id: p.item_id,
-                        quantity: p.quantity,
-                    })),
+                    parts: allPartsForTicket,
                     assignIfUnassigned: true,
                 });
 
@@ -536,14 +573,33 @@ ${toNumericTicketCode(matchedTicket.id)}
                 }
 
                 let partsSection = "";
-                if (matchedParts.length > 0) {
-                    const lines = matchedParts.map((p) => {
-                        const warn = p.lowStockWarning ? ` ⚠️ (Stok sistem: ${p.stockQuantity})` : "";
-                        return `• ${p.name} × ${p.quantity} ${p.unit}${warn}`;
-                    });
+                if (matchedParts.length > 0 || extraPartsFromNewItems.length > 0) {
+                    const lines = [
+                        ...matchedParts.map((p) => {
+                            const warn =
+                                p.lowStockWarning && emergencyPurchasedLines.length === 0
+                                    ? ` ⚠️ (Stok sistem: ${p.stockQuantity})`
+                                    : "";
+                            return `• ${p.name} × ${p.quantity} ${p.unit}${warn}`;
+                        }),
+                        ...emergencyPurchasedLines
+                            .filter((e) => e.isNewItem)
+                            .map((e) => `• ${e.name} × ${e.purchasedQty} ${e.unit} (Item Baru)`),
+                    ];
                     partsSection += `\n\n🧰 *Sparepart Terpakai (Tercatat):*\n${lines.join("\n")}`;
                 }
-                if (unmatchedNames.length > 0) {
+
+                if (emergencyPurchasedLines.length > 0) {
+                    const totalEmerg = emergencyPurchasedLines.reduce((s, l) => s + l.subtotal, 0);
+                    const emergLines = emergencyPurchasedLines.map((l) => {
+                        const priceText =
+                            l.unitPrice > 0 ? ` — Rp${l.subtotal.toLocaleString("id-ID")}` : "";
+                        return `• ${l.name} × ${l.purchasedQty} ${l.unit}${priceText}`;
+                    });
+                    partsSection += `\n\n🛒 *Pembelian Dadakan Tercatat:*\n${emergLines.join("\n")}${
+                        totalEmerg > 0 ? `\n💰 Total: Rp${totalEmerg.toLocaleString("id-ID")}` : ""
+                    }`;
+                } else if (unmatchedNames.length > 0) {
                     partsSection += `\n\n⚠️ *Belum ditemukan di gudang (cek manual):*\n${unmatchedNames.map((n) => `• ${n}`).join("\n")}`;
                 }
 
@@ -555,7 +611,8 @@ ${toNumericTicketCode(matchedTicket.id)}
                 return NextResponse.json({
                     status: "ticket_resolved_via_wa",
                     ticketId: targetTicket.id,
-                    partsCount: matchedParts.length,
+                    partsCount: allPartsForTicket.length,
+                    emergencyPurchasedCount: emergencyPurchasedLines.length,
                 });
             }
 
