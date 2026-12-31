@@ -8,6 +8,32 @@ import {
 } from "@/lib/fonnte/client";
 import { resolveLocationFromTextWithAI } from "@/lib/locations/resolve-location-ai";
 
+/**
+ * Converts the first 8 hex characters of a UUID into a deterministic 10-digit
+ * numeric code so WhatsApp auto-links it like a phone number for 1-tap copying.
+ */
+function toNumericTicketCode(uuid: string): string {
+    const hex8 = uuid.replace(/-/g, "").slice(0, 8);
+    const num = Number.parseInt(hex8, 16);
+    if (Number.isNaN(num)) return uuid.slice(0, 8).toUpperCase();
+    return String(num).padStart(10, "0");
+}
+
+/**
+ * Resolves either a 10-digit numeric ticket code or a hex UUID prefix
+ * back to the lowercase UUID prefix used for database matching.
+ */
+function resolveTicketIdPrefix(rawInput: string): string {
+    const cleaned = rawInput.trim();
+    if (/^\d{10}$/.test(cleaned)) {
+        const num = Number(cleaned);
+        if (num >= 0 && num <= 0xffffffff) {
+            return num.toString(16).padStart(8, "0").toLowerCase();
+        }
+    }
+    return cleaned.toLowerCase();
+}
+
 // In-memory conversation state (use Redis in production for multi-instance)
 const conversationState = new Map<string, {
     step: string;
@@ -193,8 +219,9 @@ export async function POST(request: NextRequest) {
                     return NextResponse.json({ status: "check_ticket_invalid_format" });
                 }
 
-                const ticketIdInput = ticketIdMatch[1].toLowerCase();
-                console.log("Checking ticket status for:", ticketIdInput);
+                const rawTicketIdInput = ticketIdMatch[1];
+                const ticketIdInput = resolveTicketIdPrefix(rawTicketIdInput);
+                console.log("Checking ticket status for:", rawTicketIdInput, "-> prefix:", ticketIdInput);
 
                 // Search ticket by ID prefix (short ID)
                 const { data: tickets, error: searchErr } = await supabase
@@ -254,7 +281,9 @@ export async function POST(request: NextRequest) {
 
                 let statusMessage = `📋 *STATUS TIKET*
 
-🆔 *ID Tiket:* \`${matchedTicket.id.slice(0, 8).toUpperCase()}\`
+🆔 *ID Tiket:*
+${toNumericTicketCode(matchedTicket.id)}
+
 📌 *Judul:* ${matchedTicket.title}
 📊 *Status:* ${ticketStatus}
 ⚡ *Prioritas:* ${ticketPriority}
@@ -315,7 +344,7 @@ export async function POST(request: NextRequest) {
                           : ["simrs", "ipsrs"];
 
                 const cmdMatch = message.match(/#mangga\s+([a-zA-Z0-9-]{6,36})/i);
-                const explicitIdLower = cmdMatch?.[1]?.toLowerCase() || null;
+                const explicitIdLower = cmdMatch?.[1] ? resolveTicketIdPrefix(cmdMatch[1]) : null;
 
                 let ticketQuery = supabase
                     .from("tickets")
@@ -351,7 +380,7 @@ export async function POST(request: NextRequest) {
                     return NextResponse.json({ status: "mangga_ticket_not_found" });
                 }
 
-                const shortId = targetTicket.id.slice(0, 8).toUpperCase();
+                const numericId = toNumericTicketCode(targetTicket.id);
                 const techName = techProfile.full_name || "Teknisi";
                 const prevAssignee = (
                     targetTicket.assignee as unknown as { full_name?: string } | null
@@ -369,14 +398,14 @@ export async function POST(request: NextRequest) {
                 if (updErr) {
                     await sendWhatsAppMessage({
                         target: resolvedTarget,
-                        message: `❌ Gagal mengalihkan tiket *${shortId}*: ${updErr.message}`,
+                        message: `❌ Gagal mengalihkan tiket *${numericId}*: ${updErr.message}`,
                     });
                     return NextResponse.json({ status: "mangga_update_error" });
                 }
 
                 await sendWhatsAppMessage({
                     target: resolvedTarget,
-                    message: `🙋 *TIKET DIALIHKAN KE ${techName.toUpperCase()}*\n\n🆔 *ID Tiket:* \`${shortId}\`\n📋 *Tiket:* ${targetTicket.title}${prevAssignee && prevAssignee !== techName ? `\n🔄 *Sebelumnya:* ${prevAssignee}` : ""}\n📊 *Status:* Diproses (In Progress)\n\nSelesaikan tiket:\n\`\`\`#selesai ${shortId}\`\`\``,
+                    message: `🙋 *TIKET DIALIHKAN KE ${techName.toUpperCase()}*\n\n🆔 *ID Tiket:*\n${numericId}\n\n📋 *Tiket:* ${targetTicket.title}${prevAssignee && prevAssignee !== techName ? `\n🔄 *Sebelumnya:* ${prevAssignee}` : ""}\n📊 *Status:* Diproses (In Progress)\n\nSelesaikan tiket:\n#selesai ${numericId}`,
                 });
 
                 return NextResponse.json({ status: "ticket_reassigned_via_mangga", ticketId: targetTicket.id });
@@ -414,10 +443,10 @@ export async function POST(request: NextRequest) {
                           ? ["simrs"]
                           : ["simrs", "ipsrs"];
 
-                // Extract optional ID (6-36 hex/UUID chars) and optional resolution notes
+                // Extract optional ID (6-36 hex/numeric/UUID chars) and optional resolution notes
                 const afterCmd = message.replace(/^[\s\S]*?#(selesai|beres|done)\b/i, "").trim();
                 const idAndNotesMatch = afterCmd.match(/^([0-9a-f]{6,36}(?:-[0-9a-f-]{1,36})?)(?:\s+([\s\S]+))?$/i);
-                const explicitIdLower = idAndNotesMatch?.[1]?.toLowerCase() || null;
+                const explicitIdLower = idAndNotesMatch?.[1] ? resolveTicketIdPrefix(idAndNotesMatch[1]) : null;
                 const parsedNotes = (explicitIdLower ? idAndNotesMatch?.[2] : afterCmd)?.trim() || "";
 
                 let ticketQuery = supabase
@@ -461,11 +490,11 @@ export async function POST(request: NextRequest) {
                     return NextResponse.json({ status: "selesai_ticket_not_found" });
                 }
 
-                const shortId = targetTicket.id.slice(0, 8).toUpperCase();
+                const numericId = toNumericTicketCode(targetTicket.id);
                 if (targetTicket.status === "resolved" || targetTicket.status === "closed") {
                     await sendWhatsAppMessage({
                         target: resolvedTarget,
-                        message: `ℹ️ Tiket *${shortId}* (${targetTicket.title}) sudah berstatus *Selesai*.`,
+                        message: `ℹ️ Tiket *${numericId}* (${targetTicket.title}) sudah berstatus *Selesai*.`,
                     });
                     return NextResponse.json({ status: "selesai_already_resolved", ticketId: targetTicket.id });
                 }
@@ -491,14 +520,14 @@ export async function POST(request: NextRequest) {
                 if (updErr) {
                     await sendWhatsAppMessage({
                         target: resolvedTarget,
-                        message: `❌ Gagal menyelesaikan tiket *${shortId}*: ${updErr.message}`,
+                        message: `❌ Gagal menyelesaikan tiket *${numericId}*: ${updErr.message}`,
                     });
                     return NextResponse.json({ status: "selesai_update_error" });
                 }
 
                 await sendWhatsAppMessage({
                     target: resolvedTarget,
-                    message: `✅ *TIKET SELESAI DITANGANI*\n\n🆔 *ID Tiket:* \`${shortId}\`\n📋 *Tiket:* ${targetTicket.title}\n👷 *Teknisi:* ${techName}\n📝 *Catatan:* ${resolutionNotes}\n📊 *Status:* Selesai (Resolved)`,
+                    message: `✅ *TIKET SELESAI DITANGANI*\n\n🆔 *ID Tiket:*\n${numericId}\n\n📋 *Tiket:* ${targetTicket.title}\n👷 *Teknisi:* ${techName}\n📝 *Catatan:* ${resolutionNotes}\n📊 *Status:* Selesai (Resolved)`,
                 });
 
                 return NextResponse.json({ status: "ticket_resolved_via_wa", ticketId: targetTicket.id });
@@ -602,23 +631,22 @@ export async function POST(request: NextRequest) {
                 return NextResponse.json({ error: "Database error" }, { status: 500 });
             }
 
-            const ticketIdShort = newTicket.id.slice(0, 8).toUpperCase();
+            const numericTicketId = toNumericTicketCode(newTicket.id);
 
             // 5. Send response message to WhatsApp Group
             const replyMessage = `🎫 *TIKET ${unitDisplayName.toUpperCase()} BERHASIL DIBUAT!*
 
-🆔 *ID Tiket:* \`${ticketIdShort}\`
+🆔 *ID Tiket:*
+${numericTicketId}
+
 👤 *Pelapor:* ${reporterName}
 🏢 *Unit:* ${displayUnit}
 📝 *Kendala:* ${aduanText}
 
 Aduan Anda telah terdaftar di ${unitDisplayName} (Menunggu penanganan teknisi).
 
-Ambil alih tugas:
-\`\`\`#mangga ${ticketIdShort}\`\`\`
-
-Selesaikan tugas:
-\`\`\`#selesai ${ticketIdShort}\`\`\``;
+Ambil alih: #mangga ${numericTicketId}
+Selesai: #selesai ${numericTicketId}`;
 
             // 4. Send response message to WhatsApp Group (Instant & Fast)
             const resolvedTarget = await resolveGroupTarget(sender, senderPhone);
@@ -900,13 +928,15 @@ async function handleConversation(
             return NextResponse.json({ status: "error", error: error?.message });
         }
 
-        const ticketId = ticket.id.slice(0, 8).toUpperCase();
+        const ticketId = toNumericTicketCode(ticket.id);
 
         await sendWhatsAppMessage({
             target: phone,
             message: `✅ *TICKET BERHASIL DIBUAT!*
 
-🆔 *ID Tiket:* \`${ticketId}\`
+🆔 *ID Tiket:*
+${ticketId}
+
 📂 *Kategori:* ${data.category}
 ⚡ *Prioritas:* ${data.priority}
 📝 *Deskripsi:* ${data.description}
