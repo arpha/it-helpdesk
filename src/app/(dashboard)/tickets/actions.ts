@@ -5,6 +5,8 @@ import { createClient } from "@/lib/supabase/server";
 import { getServerUnitScope } from "@/lib/unit-scope-server";
 import { getTechnicianRolesForUnit, resolveEffectiveUnit, UnitScope } from "@/lib/unit-scope";
 import { completeTicketCore } from "@/lib/tickets/complete-ticket-core";
+import { createEmergencyPurchaseForTicket } from "@/lib/atk/emergency-purchase";
+import type { MatchedSparepart, UnmatchedSparepart } from "@/lib/atk/resolve-spareparts-ai";
 import { revalidatePath } from "next/cache";
 
 type CreateTicketInput = {
@@ -38,7 +40,8 @@ type CompleteTicketInput = {
     repair_type?: string;
     category?: string;
     asset_id?: string;
-    parts?: { item_id: string; quantity: number }[];
+    parts?: { item_id: string; quantity: number; emergency_unit_price?: number }[];
+    emergency_new_items?: { name: string; unit?: string; quantity: number; unit_price: number }[];
 };
 
 type ActionResult = {
@@ -385,11 +388,86 @@ export async function reassignTicket(ticketId: string, newAssigneeId: string): P
 
 export async function completeTicket(input: CompleteTicketInput): Promise<ActionResult> {
     try {
+        const supabase = createAdminClient();
         const authClient = await createClient();
         const { data: { user } } = await authClient.auth.getUser();
 
         if (!user) {
             return { success: false, error: "Sesi telah berakhir atau Anda belum login" };
+        }
+
+        const validParts = (input.parts || []).filter((p) => p.item_id && p.quantity > 0);
+        const newEmergencyItems = (input.emergency_new_items || []).filter(
+            (n) => n.name.trim() && n.quantity > 0
+        );
+
+        let extraPartsFromNewItems: { item_id: string; quantity: number }[] = [];
+
+        if (validParts.length > 0 || newEmergencyItems.length > 0) {
+            const { data: ticketRow } = await supabase
+                .from("tickets")
+                .select("unit_scope")
+                .eq("id", input.id)
+                .single();
+
+            const ticketUnit = (ticketRow?.unit_scope === "ipsrs" ? "ipsrs" : "simrs") as UnitScope;
+
+            const matchedShortfallParts: MatchedSparepart[] = [];
+            if (validParts.length > 0) {
+                const { data: dbItems } = await supabase
+                    .from("atk_items")
+                    .select("id, name, unit, stock_quantity, price")
+                    .in(
+                        "id",
+                        validParts.map((p) => p.item_id)
+                    );
+
+                const itemMap = new Map((dbItems || []).map((i) => [i.id, i]));
+                for (const p of validParts) {
+                    const row = itemMap.get(p.item_id);
+                    if (!row) continue;
+                    const stockQty = typeof row.stock_quantity === "number" ? row.stock_quantity : 0;
+                    if (stockQty < p.quantity) {
+                        matchedShortfallParts.push({
+                            item_id: row.id,
+                            name: row.name,
+                            unit: row.unit || "pcs",
+                            quantity: p.quantity,
+                            stockQuantity: stockQty,
+                            price: typeof row.price === "number" ? row.price : 0,
+                            unitPriceOverride:
+                                typeof p.emergency_unit_price === "number" && p.emergency_unit_price > 0
+                                    ? p.emergency_unit_price
+                                    : null,
+                            lowStockWarning: true,
+                        });
+                    }
+                }
+            }
+
+            const unmatchedForEmergency: UnmatchedSparepart[] = newEmergencyItems.map((n) => ({
+                name: n.name.trim(),
+                unit: n.unit?.trim() || "pcs",
+                quantity: n.quantity,
+                unitPrice: Math.max(0, Math.round(n.unit_price || 0)),
+            }));
+
+            if (matchedShortfallParts.length > 0 || unmatchedForEmergency.length > 0) {
+                const emergRes = await createEmergencyPurchaseForTicket({
+                    ticketId: input.id,
+                    ticketShortCode: input.id.slice(0, 8).toUpperCase(),
+                    unitScope: ticketUnit,
+                    performedByUserId: user.id,
+                    matchedParts: matchedShortfallParts,
+                    unmatchedItems: unmatchedForEmergency,
+                    notes: input.resolution_notes,
+                });
+
+                if (!emergRes.success) {
+                    return { success: false, error: emergRes.error || "Gagal mencatat pembelian dadakan" };
+                }
+                extraPartsFromNewItems = emergRes.createdItemIds;
+            }
         }
 
         const result = await completeTicketCore({
@@ -399,7 +477,10 @@ export async function completeTicket(input: CompleteTicketInput): Promise<Action
             repairType: input.repair_type,
             category: input.category,
             assetId: input.asset_id,
-            parts: input.parts,
+            parts: [
+                ...validParts.map((p) => ({ item_id: p.item_id, quantity: p.quantity })),
+                ...extraPartsFromNewItems,
+            ],
         });
 
         if (!result.success) {
@@ -408,6 +489,7 @@ export async function completeTicket(input: CompleteTicketInput): Promise<Action
 
         revalidatePath("/tickets");
         revalidatePath("/atk/items");
+        revalidatePath("/atk/purchase");
         revalidatePath("/assets/maintenance");
         return { success: true };
     } catch (error) {
