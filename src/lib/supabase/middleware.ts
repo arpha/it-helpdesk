@@ -77,8 +77,14 @@ export async function updateSession(request: NextRequest) {
     }
 
     if (role === "staff_ipsrs" || role === "manager_ipsrs") {
-      const itOnlyPaths = ["/master/fingerprints", "/master/server-logbook", "/tools/convert"];
-      if (itOnlyPaths.some(p => path.startsWith(p))) {
+      const restrictedForIpsrs = [
+        "/master/fingerprints",
+        "/master/server-logbook",
+        "/tools/convert",
+        "/sop",
+        "/knowledge-base",
+      ];
+      if (restrictedForIpsrs.some(p => path.startsWith(p))) {
         const url = request.nextUrl.clone();
         url.pathname = "/dashboard";
         return NextResponse.redirect(url);

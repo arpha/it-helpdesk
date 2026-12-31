@@ -1,27 +1,11 @@
 -- Multi-Unit Architecture: Separate SIMRS (IT) & IPSRS operational data using unit_scope
 
--- 1. Profiles: allow staff_ipsrs & manager_ipsrs roles and optional default unit_scope
+-- 1. Profiles: add staff_ipsrs & manager_ipsrs to user_role enum and optional default unit_scope
+ALTER TYPE public.user_role ADD VALUE IF NOT EXISTS 'staff_ipsrs';
+ALTER TYPE public.user_role ADD VALUE IF NOT EXISTS 'manager_ipsrs';
+
 ALTER TABLE public.profiles
     ADD COLUMN IF NOT EXISTS unit_scope TEXT CHECK (unit_scope IN ('simrs', 'ipsrs'));
-
-DO $$
-DECLARE
-    c_name TEXT;
-BEGIN
-    SELECT conname INTO c_name
-    FROM pg_constraint
-    WHERE conrelid = 'public.profiles'::regclass
-      AND contype = 'c'
-      AND pg_get_constraintdef(oid) ILIKE '%role%';
-
-    IF c_name IS NOT NULL THEN
-        EXECUTE format('ALTER TABLE public.profiles DROP CONSTRAINT %I', c_name);
-    END IF;
-END $$;
-
-ALTER TABLE public.profiles
-    ADD CONSTRAINT profiles_role_check
-    CHECK (role IN ('admin', 'user', 'staff_it', 'manager_it', 'staff_ipsrs', 'manager_ipsrs'));
 
 -- 2. Dynamic Ticket Categories table per unit_scope
 CREATE TABLE IF NOT EXISTS public.ticket_categories (
@@ -61,7 +45,7 @@ BEGIN
             USING (
                 EXISTS (
                     SELECT 1 FROM public.profiles p
-                    WHERE p.id = auth.uid() AND p.role IN ('admin', 'manager_it', 'manager_ipsrs')
+                    WHERE p.id = auth.uid() AND p.role::text IN ('admin', 'manager_it', 'manager_ipsrs')
                 )
             );
     END IF;

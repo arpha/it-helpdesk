@@ -378,6 +378,14 @@ export function Sidebar() {
             );
         }
 
+        // Hide SOP & Pedoman for IPSRS roles
+        if (
+            group.title === "SOP & Pedoman" &&
+            (role === "staff_ipsrs" || role === "manager_ipsrs")
+        ) {
+            return null;
+        }
+
         // Special case for "user" role
         if (role === "user") {
             if (group.title === "Helpdesk") {

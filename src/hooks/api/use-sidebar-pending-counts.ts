@@ -99,11 +99,10 @@ export function useSidebarPendingCounts() {
                         .select("*", { count: "exact", head: true })
                         .eq("unit_scope", unitScope)
                         .in("status", ["open", "in_progress"]),
-                    // Inventaris Laporan: belum selesai & mendekati/melewati deadline (<= 7 hari)
+                    // Inventaris Laporan: belum selesai & mendekati/melewati deadline (<= 7 hari) - lintas unit (1 scope)
                     supabase
                         .from("reports")
                         .select("*", { count: "exact", head: true })
-                        .eq("unit_scope", unitScope)
                         .in("status", ["pending", "draft", "revision", "overdue"])
                         .lte("deadline", dueThresholdStr),
                 ]);

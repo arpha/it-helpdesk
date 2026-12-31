@@ -1,7 +1,6 @@
 "use server";
 
 import { createClient } from "@/lib/supabase/server";
-import { getServerUnitScope } from "@/lib/unit-scope-server";
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import {
@@ -139,7 +138,6 @@ export async function createReportCategory(payload: {
         return { success: false, error: "Hanya Admin atau Manager Unit yang dapat mengelola kategori." };
     }
 
-    const { unitScope } = await getServerUnitScope();
     const name = payload.name.trim();
     if (!name) return { success: false, error: "Nama kategori wajib diisi." };
 
@@ -150,7 +148,6 @@ export async function createReportCategory(payload: {
                 name,
                 description: payload.description?.trim() || null,
                 color: payload.color || "blue",
-                unit_scope: unitScope,
             },
         ])
         .select()
@@ -623,11 +620,10 @@ export async function saveReport(formData: FormData) {
         revalidatePath("/reports/calendar");
         return { success: true, data: updated as Report };
     } else {
-        const { unitScope } = await getServerUnitScope();
         // Create baru
         const { data: created, error: insertError } = await supabase
             .from("reports")
-            .insert([{ ...payload, unit_scope: unitScope, created_by: user.id }])
+            .insert([{ ...payload, created_by: user.id }])
             .select(REPORT_SELECT)
             .single();
 
