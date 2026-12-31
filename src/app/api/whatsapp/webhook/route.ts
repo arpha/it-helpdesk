@@ -444,49 +444,9 @@ export async function POST(request: NextRequest) {
             const cleanTitle = `[WA] ${aduanText.slice(0, 50)}${aduanText.length > 50 ? '...' : ''}`;
             const fullDescription = `Aduan via WhatsApp Group\nPelapor: ${reporterName}\nUnit: ${unitName}\nPengirim (WA): ${displaySenderPhone}\n\nDetail Masalah:\n${aduanText}`;
 
-            // Auto-assign using Round Robin (giliran berdasarkan tugas terakhir) per unit_scope
-            const { data: technicians } = await supabase
-                .from("profiles")
-                .select("id")
-                .in("role", techRoleFilter)
-                .neq("is_active", false);
-
-            let assigneeId: string | null = null;
-            if (technicians && technicians.length > 0) {
-                // Get last assigned tickets in target unit to determine order
-                const { data: lastAssignedTickets } = await supabase
-                    .from("tickets")
-                    .select("assigned_to, created_at")
-                    .eq("unit_scope", targetUnit)
-                    .not("assigned_to", "is", null)
-                    .order("created_at", { ascending: false })
-                    .limit(100);
-
-                const lastAssignedTimeMap = new Map<string, number>();
-                technicians.forEach(t => lastAssignedTimeMap.set(t.id, 0)); // Default 0 (longest ago)
-
-                if (lastAssignedTickets) {
-                    for (const ticket of lastAssignedTickets) {
-                        if (ticket.assigned_to && lastAssignedTimeMap.has(ticket.assigned_to)) {
-                            if (lastAssignedTimeMap.get(ticket.assigned_to) === 0) {
-                                lastAssignedTimeMap.set(ticket.assigned_to, new Date(ticket.created_at).getTime());
-                            }
-                        }
-                    }
-                }
-
-                // Choose technician with oldest assignment time
-                let oldestAssignmentTime = Infinity;
-                for (const [id, lastTime] of lastAssignedTimeMap) {
-                    if (lastTime < oldestAssignmentTime) {
-                        oldestAssignmentTime = lastTime;
-                        assigneeId = id;
-                    }
-                }
-            }
-
             const defaultCategory = hasIpsrsTag ? "sarana_lain" : "hardware";
 
+            // Tiket dari WA dibuat dengan status "open" (Tiket Masuk) dan teknisi kosong
             const { data: newTicket, error: insertErr } = await supabase
                 .from("tickets")
                 .insert({
@@ -494,10 +454,10 @@ export async function POST(request: NextRequest) {
                     description: fullDescription,
                     category: defaultCategory,
                     priority: "medium",
-                    status: assigneeId ? "in_progress" : "open",
+                    status: "open",
                     unit_scope: targetUnit,
                     created_by: creatorProfile.id,
-                    assigned_to: assigneeId
+                    assigned_to: null
                 })
                 .select("id")
                 .single();
@@ -517,7 +477,7 @@ export async function POST(request: NextRequest) {
 🏢 *Unit:* ${unitName}
 📝 *Kendala:* ${aduanText}
 
-Aduan Anda telah terdaftar di ${unitDisplayName}.${assigneeId ? `\n✅ Tiket ditugaskan ke Teknisi ${unitDisplayName}.` : ""}
+Aduan Anda telah terdaftar di ${unitDisplayName} (Menunggu penanganan teknisi).
 
 _Ambil alih tugas:_ balas *#mangga ${ticketIdShort}*`;
 
@@ -525,45 +485,11 @@ _Ambil alih tugas:_ balas *#mangga ${ticketIdShort}*`;
             const resolvedTarget = await resolveGroupTarget(sender, senderPhone);
             console.log("Sending WA reply to target:", resolvedTarget);
 
-            const sendResultPromise = sendWhatsAppMessage({
+            const sendResult = await sendWhatsAppMessage({
                 target: resolvedTarget,
                 message: replyMessage
             });
 
-            // 5. Send notification to assigned technician's private WhatsApp asynchronously (Non-blocking background job)
-            if (assigneeId && shouldSendTechnicianNotification()) {
-                (async () => {
-                    try {
-                        const { data: assignee } = await supabase
-                            .from("profiles")
-                            .select("full_name, whatsapp_phone")
-                            .eq("id", assigneeId)
-                            .single();
-
-                        if (assignee?.whatsapp_phone) {
-                            const techMessage = `🎫 *TICKET BARU UNTUK ANDA (VIA WA GROUP)*
-
-🆔 *ID Tiket:* ${ticketIdShort}
-📋 *Judul:* ${cleanTitle}
-👤 *Pelapor:* ${reporterName}
-🏢 *Unit:* ${unitName}
-📱 *Pengirim:* ${displaySenderPhone}
-
-Anda telah di-assign otomatis ke tiket ini.
-Silakan login ke IT Helpdesk untuk menindaklanjuti.`;
-
-                            await sendWhatsAppMessage({
-                                target: formatPhoneNumber(assignee.whatsapp_phone),
-                                message: techMessage,
-                            });
-                        }
-                    } catch (techNotifyErr) {
-                        console.error("Async technician notification error:", techNotifyErr);
-                    }
-                })();
-            }
-
-            const sendResult = await sendResultPromise;
             return NextResponse.json({ status: "group_ticket_created", ticketId: newTicket.id, sendResult });
         }
 
@@ -803,38 +729,7 @@ async function handleConversation(
     if (step === "enter_description") {
         data.description = message;
 
-        // Get least busy technician for auto-assign
-        const { data: technicians } = await supabase
-            .from("profiles")
-            .select("id")
-            .in("role", ["staff_it", "admin"]);
-
-        let assigneeId: string | null = null;
-        if (technicians && technicians.length > 0) {
-            const { data: ticketCounts } = await supabase
-                .from("tickets")
-                .select("assigned_to")
-                .in("status", ["open", "in_progress"])
-                .not("assigned_to", "is", null);
-
-            const countMap = new Map<string, number>();
-            technicians.forEach(t => countMap.set(t.id, 0));
-            ticketCounts?.forEach(t => {
-                if (t.assigned_to && countMap.has(t.assigned_to)) {
-                    countMap.set(t.assigned_to, (countMap.get(t.assigned_to) || 0) + 1);
-                }
-            });
-
-            let minCount = Infinity;
-            for (const [id, count] of countMap) {
-                if (count < minCount) {
-                    minCount = count;
-                    assigneeId = id;
-                }
-            }
-        }
-
-        // Create ticket in database
+        // Create ticket in database with status "open" and empty technician
         const { data: ticket, error } = await supabase
             .from("tickets")
             .insert({
@@ -842,9 +737,9 @@ async function handleConversation(
                 description: data.description,
                 category: data.category,
                 priority: data.priority,
-                status: assigneeId ? "in_progress" : "open",
+                status: "open",
                 created_by: profile.id,
-                assigned_to: assigneeId,
+                assigned_to: null,
                 // location_id removed - not in profiles table
             })
             .select("id, title, category, priority")
@@ -862,30 +757,6 @@ async function handleConversation(
 
         const ticketId = ticket.id.slice(0, 8).toUpperCase();
 
-        // Send notification to assigned technician
-        if (assigneeId) {
-            const { data: assignee } = await supabase
-                .from("profiles")
-                .select("full_name, whatsapp_phone")
-                .eq("id", assigneeId)
-                .single();
-
-            if (assignee?.whatsapp_phone) {
-                await sendWhatsAppMessage({
-                    target: formatPhoneNumber(assignee.whatsapp_phone),
-                    message: `🎫 *TICKET BARU UNTUK ANDA*
-
-📋 *Judul:* ${ticket.title}
-📂 *Kategori:* ${ticket.category}
-⚡ *Prioritas:* ${ticket.priority?.toUpperCase()}
-👤 *Pelapor:* ${profile.full_name}
-
-Anda telah di-assign otomatis ke tiket ini.
-Silakan login ke IT Helpdesk untuk detail lebih lanjut.`,
-                });
-            }
-        }
-
         await sendWhatsAppMessage({
             target: phone,
             message: `✅ *TICKET BERHASIL DIBUAT!*
@@ -894,7 +765,7 @@ Silakan login ke IT Helpdesk untuk detail lebih lanjut.`,
 📂 *Kategori:* ${data.category}
 ⚡ *Prioritas:* ${data.priority}
 📝 *Deskripsi:* ${data.description}
-${assigneeId ? "\n✅ Ticket sudah di-assign ke teknisi." : ""}
+
 Tim IT akan segera merespon ticket Anda.
 Ketik *2* untuk cek status ticket.`,
         });
