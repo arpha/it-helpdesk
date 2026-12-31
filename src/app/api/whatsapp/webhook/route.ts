@@ -167,7 +167,8 @@ export async function POST(request: NextRequest) {
         const hasIpsrsTag = lowerMsg.includes("#puntenipsrs");
         const hasCheckTag = lowerMsg.includes("#cektiket");
         const hasManggaTag = /(?:^|\s)#mangga(?:\s|$)/i.test(message);
-        const hasAnyTag = hasHelpdeskTag || hasIpsrsTag || hasCheckTag || hasManggaTag;
+        const hasSelesaiTag = /(?:^|\s)#(selesai|beres|done)(?:\s|$)/i.test(message);
+        const hasAnyTag = hasHelpdeskTag || hasIpsrsTag || hasCheckTag || hasManggaTag || hasSelesaiTag;
 
         if (isGroupMessage || hasAnyTag) {
             // Ignore group messages without any recognized tag to prevent bot spam
@@ -375,10 +376,132 @@ export async function POST(request: NextRequest) {
 
                 await sendWhatsAppMessage({
                     target: resolvedTarget,
-                    message: `🙋 *TIKET DIALIHKAN KE ${techName.toUpperCase()}*\n\n🆔 *ID:* ${shortId}\n📋 *Tiket:* ${targetTicket.title}${prevAssignee && prevAssignee !== techName ? `\n🔄 *Sebelumnya:* ${prevAssignee}` : ""}\n📊 *Status:* Diproses (In Progress)`,
+                    message: `🙋 *TIKET DIALIHKAN KE ${techName.toUpperCase()}*\n\n🆔 *ID:* ${shortId}\n📋 *Tiket:* ${targetTicket.title}${prevAssignee && prevAssignee !== techName ? `\n🔄 *Sebelumnya:* ${prevAssignee}` : ""}\n📊 *Status:* Diproses (In Progress)\n\n_Selesaikan tiket:_ balas *#selesai ${shortId} [catatan]*`,
                 });
 
                 return NextResponse.json({ status: "ticket_reassigned_via_mangga", ticketId: targetTicket.id });
+            }
+
+            // ============================================
+            // HANDLER: #selesai [ID Tiket opsional] [catatan opsional]
+            // ============================================
+            if (hasSelesaiTag) {
+                const resolvedTarget = await resolveGroupTarget(sender, senderPhone);
+                const formattedSender = formatPhoneNumber(senderPhone);
+                const last9Digits = formattedSender.slice(-9);
+
+                const { data: techProfile } = await supabase
+                    .from("profiles")
+                    .select("id, full_name, role, is_active")
+                    .ilike("whatsapp_phone", `%${last9Digits}`)
+                    .in("role", ["admin", "staff_it", "manager_it", "staff_ipsrs", "manager_ipsrs"])
+                    .neq("is_active", false)
+                    .limit(1)
+                    .single();
+
+                if (!techProfile) {
+                    await sendWhatsAppMessage({
+                        target: resolvedTarget,
+                        message: `❌ Maaf, nomor WA Anda (*+${formattedSender}*) belum terdaftar sebagai Teknisi IT / IPSRS aktif.`,
+                    });
+                    return NextResponse.json({ status: "selesai_unauthorized" });
+                }
+
+                const allowedUnits =
+                    techProfile.role === "staff_ipsrs" || techProfile.role === "manager_ipsrs"
+                        ? ["ipsrs"]
+                        : techProfile.role === "staff_it" || techProfile.role === "manager_it"
+                          ? ["simrs"]
+                          : ["simrs", "ipsrs"];
+
+                // Extract optional ID (6-36 hex/UUID chars) and optional resolution notes
+                const afterCmd = message.replace(/^[\s\S]*?#(selesai|beres|done)\b/i, "").trim();
+                const idAndNotesMatch = afterCmd.match(/^([0-9a-f]{6,36}(?:-[0-9a-f-]{1,36})?)(?:\s+([\s\S]+))?$/i);
+                const explicitIdLower = idAndNotesMatch?.[1]?.toLowerCase() || null;
+                const parsedNotes = (explicitIdLower ? idAndNotesMatch?.[2] : afterCmd)?.trim() || "";
+
+                let ticketQuery = supabase
+                    .from("tickets")
+                    .select("id, title, status, unit_scope, assigned_to, created_at")
+                    .in("unit_scope", allowedUnits)
+                    .order("created_at", { ascending: false })
+                    .limit(80);
+
+                if (!explicitIdLower) {
+                    ticketQuery = ticketQuery.in("status", ["open", "in_progress"]);
+                }
+
+                const { data: candidateTickets, error: ticketQueryErr } = await ticketQuery;
+                if (ticketQueryErr || !candidateTickets) {
+                    await sendWhatsAppMessage({
+                        target: resolvedTarget,
+                        message: "❌ Gagal mengambil data tiket. Silakan coba lagi.",
+                    });
+                    return NextResponse.json({ status: "selesai_query_error" });
+                }
+
+                let targetTicket = null;
+                if (explicitIdLower) {
+                    targetTicket = candidateTickets.find((t) => t.id.toLowerCase().startsWith(explicitIdLower)) || null;
+                } else {
+                    // Prefer active ticket assigned to this technician, otherwise latest active ticket in unit
+                    targetTicket =
+                        candidateTickets.find((t) => t.assigned_to === techProfile.id) ||
+                        candidateTickets[0] ||
+                        null;
+                }
+
+                if (!targetTicket) {
+                    await sendWhatsAppMessage({
+                        target: resolvedTarget,
+                        message: explicitIdLower
+                            ? `❌ Tiket dengan ID *${explicitIdLower.toUpperCase()}* tidak ditemukan pada unit Anda.`
+                            : "✅ Tidak ada tiket aktif yang bisa diselesaikan saat ini.",
+                    });
+                    return NextResponse.json({ status: "selesai_ticket_not_found" });
+                }
+
+                const shortId = targetTicket.id.slice(0, 8).toUpperCase();
+                if (targetTicket.status === "resolved" || targetTicket.status === "closed") {
+                    await sendWhatsAppMessage({
+                        target: resolvedTarget,
+                        message: `ℹ️ Tiket *${shortId}* (${targetTicket.title}) sudah berstatus *Selesai*.`,
+                    });
+                    return NextResponse.json({ status: "selesai_already_resolved", ticketId: targetTicket.id });
+                }
+
+                const techName = techProfile.full_name || "Teknisi";
+                const resolutionNotes = parsedNotes
+                    ? `${parsedNotes} (Diselesaikan via WA oleh ${techName})`
+                    : `Diselesaikan melalui WhatsApp oleh ${techName}`;
+                const nowIso = new Date().toISOString();
+
+                const { error: updErr } = await supabase
+                    .from("tickets")
+                    .update({
+                        status: "resolved",
+                        resolved_at: nowIso,
+                        resolved_by: techProfile.id,
+                        assigned_to: targetTicket.assigned_to || techProfile.id,
+                        resolution_notes: resolutionNotes,
+                        updated_at: nowIso,
+                    })
+                    .eq("id", targetTicket.id);
+
+                if (updErr) {
+                    await sendWhatsAppMessage({
+                        target: resolvedTarget,
+                        message: `❌ Gagal menyelesaikan tiket *${shortId}*: ${updErr.message}`,
+                    });
+                    return NextResponse.json({ status: "selesai_update_error" });
+                }
+
+                await sendWhatsAppMessage({
+                    target: resolvedTarget,
+                    message: `✅ *TIKET SELESAI DITANGANI*\n\n🆔 *ID:* ${shortId}\n📋 *Tiket:* ${targetTicket.title}\n👷 *Teknisi:* ${techName}\n📝 *Catatan:* ${resolutionNotes}\n📊 *Status:* Selesai (Resolved)`,
+                });
+
+                return NextResponse.json({ status: "ticket_resolved_via_wa", ticketId: targetTicket.id });
             }
 
             // ============================================
