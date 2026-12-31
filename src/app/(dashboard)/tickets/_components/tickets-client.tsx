@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import Link from "next/link";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -324,6 +324,9 @@ export function TicketsClient() {
     const { user } = useAuthStore();
     const { unitScope } = useUnitScope();
     const { data: dynamicCategories } = useTicketCategories({ includeInactive: true });
+    const activeCategories = (dynamicCategories || []).filter((c) => c.is_active);
+    const defaultCategorySlug =
+        activeCategories[0]?.slug || (unitScope === "ipsrs" ? "sarana_lain" : "hardware");
     const dynamicCategoryLabels: Record<string, string> = { ...categoryLabels };
     (dynamicCategories || []).forEach((c) => {
         dynamicCategoryLabels[c.slug] = c.name;
@@ -366,7 +369,7 @@ export function TicketsClient() {
     // Form state
     const [formTitle, setFormTitle] = useState("");
     const [formDescription, setFormDescription] = useState("");
-    const [formCategory, setFormCategory] = useState("hardware");
+    const [formCategory, setFormCategory] = useState(defaultCategorySlug);
     const [formPriority, setFormPriority] = useState("medium");
     const [formLocationId, setFormLocationId] = useState("");
     const [formAssetId, setFormAssetId] = useState("");
@@ -396,17 +399,23 @@ export function TicketsClient() {
         user?.role === "staff_ipsrs" ||
         user?.role === "manager_ipsrs";
 
+    useEffect(() => {
+        if (activeCategories.length > 0 && !isEditOpen && !activeCategories.some((c) => c.slug === formCategory)) {
+            setFormCategory(activeCategories[0].slug);
+        }
+    }, [activeCategories, formCategory, isEditOpen]);
+
     const resetForm = () => {
         setFormTitle("");
         setFormDescription("");
-        setFormCategory("hardware");
+        setFormCategory(defaultCategorySlug);
         setFormPriority("medium");
         setFormLocationId("");
         setFormAssetId("");
         setFormAssignee("");
         setFormResolution("");
-        setCompleteCategory("hardware");
-        setFormRepairType(REPAIR_TYPES_BY_CATEGORY.hardware[0]);
+        setCompleteCategory(defaultCategorySlug);
+        setFormRepairType((REPAIR_TYPES_BY_CATEGORY[defaultCategorySlug] || REPAIR_TYPES_BY_CATEGORY.hardware)[0]);
         setFormParts([]);
         setEmergencyNewItems([]);
         setFormRequester("");
@@ -1198,7 +1207,7 @@ export function TicketsClient() {
 
             {/* Create Dialog */}
             <Dialog open={isCreateOpen} onOpenChange={setIsCreateOpen}>
-                <DialogContent className="max-w-lg">
+                <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
                     <DialogHeader>
                         <DialogTitle>Buat Tiket Baru</DialogTitle>
                         <DialogDescription>Kirim laporan kendala atau permintaan bantuan IT baru</DialogDescription>
@@ -1273,16 +1282,25 @@ export function TicketsClient() {
                             <div className="space-y-2">
                                 <Label>Kategori</Label>
                                 <Select value={formCategory} onValueChange={setFormCategory}>
-                                    <SelectTrigger><SelectValue /></SelectTrigger>
+                                    <SelectTrigger className="w-full"><SelectValue placeholder="Pilih kategori..." /></SelectTrigger>
                                     <SelectContent>
-                                        {(dynamicCategories && dynamicCategories.length > 0
-                                            ? dynamicCategories
-                                            : [
-                                                  { id: "hardware", slug: "hardware", name: "Hardware" },
-                                                  { id: "software", slug: "software", name: "Software" },
-                                                  { id: "data", slug: "data", name: "Data" },
-                                                  { id: "network", slug: "network", name: "Jaringan" },
-                                              ]
+                                        {(activeCategories.length > 0
+                                            ? activeCategories
+                                            : unitScope === "ipsrs"
+                                              ? [
+                                                    { id: "listrik", slug: "listrik", name: "Kelistrikan & Panel" },
+                                                    { id: "hvac", slug: "hvac", name: "AC & Tata Udara (HVAC)" },
+                                                    { id: "plumbing", slug: "plumbing", name: "Plumbing & Air Bersih" },
+                                                    { id: "sipil", slug: "sipil", name: "Bangunan & Sipil" },
+                                                    { id: "gas_medis", slug: "gas_medis", name: "Gas Medis & Utilitas" },
+                                                    { id: "sarana_lain", slug: "sarana_lain", name: "Sarana Lainnya" },
+                                                ]
+                                              : [
+                                                    { id: "hardware", slug: "hardware", name: "Hardware" },
+                                                    { id: "software", slug: "software", name: "Software" },
+                                                    { id: "data", slug: "data", name: "Data" },
+                                                    { id: "network", slug: "network", name: "Jaringan" },
+                                                ]
                                         ).map((cat) => (
                                             <SelectItem key={cat.id} value={cat.slug}>
                                                 {cat.name}
@@ -1294,7 +1312,7 @@ export function TicketsClient() {
                             <div className="space-y-2">
                                 <Label>Prioritas</Label>
                                 <Select value={formPriority} onValueChange={setFormPriority}>
-                                    <SelectTrigger><SelectValue /></SelectTrigger>
+                                    <SelectTrigger className="w-full"><SelectValue placeholder="Pilih prioritas..." /></SelectTrigger>
                                     <SelectContent>
                                         <SelectItem value="low">Rendah (Low)</SelectItem>
                                         <SelectItem value="medium">Sedang (Medium)</SelectItem>
@@ -1425,7 +1443,7 @@ export function TicketsClient() {
 
             {/* Edit Dialog */}
             <Dialog open={isEditOpen} onOpenChange={(open) => { setIsEditOpen(open); if (!open) resetForm(); }}>
-                <DialogContent className="max-w-lg">
+                <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
                     <DialogHeader>
                         <DialogTitle>Edit Tiket</DialogTitle>
                         <DialogDescription>Perbarui data dan informasi tiket bantuan</DialogDescription>
@@ -1499,16 +1517,25 @@ export function TicketsClient() {
                             <div className="space-y-2">
                                 <Label>Kategori</Label>
                                 <Select value={formCategory} onValueChange={setFormCategory}>
-                                    <SelectTrigger><SelectValue /></SelectTrigger>
+                                    <SelectTrigger className="w-full"><SelectValue placeholder="Pilih kategori..." /></SelectTrigger>
                                     <SelectContent>
-                                        {(dynamicCategories && dynamicCategories.length > 0
-                                            ? dynamicCategories
-                                            : [
-                                                  { id: "hardware", slug: "hardware", name: "Hardware" },
-                                                  { id: "software", slug: "software", name: "Software" },
-                                                  { id: "data", slug: "data", name: "Data" },
-                                                  { id: "network", slug: "network", name: "Jaringan" },
-                                              ]
+                                        {(activeCategories.length > 0
+                                            ? activeCategories
+                                            : unitScope === "ipsrs"
+                                              ? [
+                                                    { id: "listrik", slug: "listrik", name: "Kelistrikan & Panel" },
+                                                    { id: "hvac", slug: "hvac", name: "AC & Tata Udara (HVAC)" },
+                                                    { id: "plumbing", slug: "plumbing", name: "Plumbing & Air Bersih" },
+                                                    { id: "sipil", slug: "sipil", name: "Bangunan & Sipil" },
+                                                    { id: "gas_medis", slug: "gas_medis", name: "Gas Medis & Utilitas" },
+                                                    { id: "sarana_lain", slug: "sarana_lain", name: "Sarana Lainnya" },
+                                                ]
+                                              : [
+                                                    { id: "hardware", slug: "hardware", name: "Hardware" },
+                                                    { id: "software", slug: "software", name: "Software" },
+                                                    { id: "data", slug: "data", name: "Data" },
+                                                    { id: "network", slug: "network", name: "Jaringan" },
+                                                ]
                                         ).map((cat) => (
                                             <SelectItem key={cat.id} value={cat.slug}>
                                                 {cat.name}
@@ -1520,7 +1547,7 @@ export function TicketsClient() {
                             <div className="space-y-2">
                                 <Label>Prioritas</Label>
                                 <Select value={formPriority} onValueChange={setFormPriority}>
-                                    <SelectTrigger><SelectValue /></SelectTrigger>
+                                    <SelectTrigger className="w-full"><SelectValue placeholder="Pilih prioritas..." /></SelectTrigger>
                                     <SelectContent>
                                         <SelectItem value="low">Rendah (Low)</SelectItem>
                                         <SelectItem value="medium">Sedang (Medium)</SelectItem>
