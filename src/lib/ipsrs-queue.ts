@@ -103,8 +103,14 @@ export async function getIpsrsQueueData(): Promise<IpsrsQueuePayload> {
     const supabase = createAdminClient();
     const now = new Date();
     const nowMs = now.getTime();
-    const startOfToday = new Date(now);
-    startOfToday.setHours(0, 0, 0, 0);
+    // Reset exactly at 00:00 WIB (Asia/Jakarta, UTC+7) regardless of server UTC timezone
+    const jakartaDateStr = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Jakarta",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+    }).format(now);
+    const startOfToday = new Date(`${jakartaDateStr}T00:00:00+07:00`);
 
     const selectFields = `
         id,
