@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { CheckCircle2, FileText, Loader2, Printer } from "lucide-react";
+import { CheckCircle2, ChevronDown, ChevronUp, FileText, Loader2, PenTool, Printer } from "lucide-react";
 import { SignaturePad } from "@/components/common/signature-pad";
 import type { TicketBaDetails } from "@/lib/tickets/ba-helper";
 
@@ -38,6 +38,7 @@ export function TicketBaView({
     const [signatureDataUrl, setSignatureDataUrl] = useState<string | null>(null);
     const [savingSign, setSavingSign] = useState(false);
     const [signError, setSignError] = useState<string | null>(null);
+    const [showBaPreviewOnMobile, setShowBaPreviewOnMobile] = useState(!signToken || Boolean(initialBa.requesterSignatureUrl));
 
     const canSign = Boolean(signToken && !ba.requesterSignatureUrl);
 
@@ -94,7 +95,7 @@ export function TicketBaView({
             : "INSTALASI SIMRS & TEKNOLOGI INFORMASI";
 
     return (
-        <div className="max-w-2xl mx-auto p-4 sm:p-6 space-y-4">
+        <div className={`max-w-2xl mx-auto p-4 sm:p-6 space-y-4 ${canSign ? "pb-28 sm:pb-6" : ""}`}>
             {/* Top Action Bar (hidden when printing) */}
             <div className="flex flex-wrap items-center justify-between gap-2 print:hidden">
                 <div className="inline-flex items-center gap-2 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-full">
@@ -111,8 +112,80 @@ export function TicketBaView({
                 </button>
             </div>
 
+            {/* Mobile-first: Interactive Requester Signature Card placed prominently when awaiting signature */}
+            {canSign && (
+                <form
+                    id="ba-sign-form"
+                    onSubmit={handleSubmitSignature}
+                    className="rounded-3xl bg-white border border-slate-200 p-4 sm:p-6 shadow-xs space-y-4 print:hidden"
+                >
+                    <div className="flex items-start gap-3">
+                        <div className="w-10 h-10 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center shrink-0">
+                            <PenTool className="w-5 h-5" />
+                        </div>
+                        <div className="min-w-0">
+                            <h2 className="text-base font-bold text-slate-900 leading-snug">
+                                Tanda Tangan Pemohon
+                            </h2>
+                            <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
+                                No. BA <span className="font-mono font-semibold text-slate-700">{ba.baNumber}</span> • Serahkan HP ke pemohon untuk tanda tangan serah terima.
+                            </p>
+                        </div>
+                    </div>
+
+                    {signError && (
+                        <div className="rounded-xl bg-rose-50 border border-rose-200 p-3 text-xs font-medium text-rose-700">
+                            {signError}
+                        </div>
+                    )}
+
+                    <div className="space-y-1.5">
+                        <label className="block text-xs font-bold uppercase tracking-wider text-slate-500">
+                            Nama Terang Pemohon *
+                        </label>
+                        <input
+                            type="text"
+                            required
+                            value={signerName}
+                            onChange={(e) => setSignerName(e.target.value)}
+                            placeholder="Nama lengkap pemohon / petugas ruangan"
+                            className="w-full min-h-[48px] rounded-xl border border-slate-300 bg-white px-3.5 text-base text-slate-900 focus:border-slate-900 focus:outline-none"
+                        />
+                    </div>
+
+                    <div className="space-y-1.5">
+                        <label className="block text-xs font-bold uppercase tracking-wider text-slate-500">
+                            Goresan Tanda Tangan *
+                        </label>
+                        <SignaturePad onChange={setSignatureDataUrl} height={190} />
+                    </div>
+
+                    {/* Desktop submit button */}
+                    <button
+                        type="submit"
+                        disabled={savingSign}
+                        className="hidden sm:flex w-full min-h-[48px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm items-center justify-center gap-2 transition disabled:opacity-60 cursor-pointer"
+                    >
+                        {savingSign && <Loader2 className="w-4 h-4 animate-spin" />}
+                        <span>{savingSign ? "Menyimpan Tanda Tangan..." : "Simpan Tanda Tangan & Terbitkan BA"}</span>
+                    </button>
+                </form>
+            )}
+
+            {/* Toggle BA Preview on Mobile when awaiting signature */}
+            {canSign && (
+                <button
+                    type="button"
+                    onClick={() => setShowBaPreviewOnMobile((v) => !v)}
+                    className="sm:hidden w-full rounded-2xl bg-white border border-slate-200 px-4 py-3 flex items-center justify-between text-xs font-semibold text-slate-700 print:hidden"
+                >
+                    <span>{showBaPreviewOnMobile ? "Sembunyikan Dokumen BA" : "Lihat Detail Dokumen BA"}</span>
+                    {showBaPreviewOnMobile ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                </button>
+            )}
+
             {/* Official Berita Acara Document */}
-            <div className="rounded-2xl bg-white border border-slate-200 p-5 sm:p-8 shadow-xs space-y-5 text-slate-900 print:border-0 print:shadow-none print:p-0">
+            <div className={`${canSign && !showBaPreviewOnMobile ? "hidden sm:block" : "block"} rounded-2xl bg-white border border-slate-200 p-5 sm:p-8 shadow-xs space-y-5 text-slate-900 print:block print:border-0 print:shadow-none print:p-0`}>
                 {/* Kop / Header */}
                 <div className="border-b-2 border-slate-900 pb-4 text-center space-y-1">
                     <div className="text-xs font-bold tracking-widest uppercase text-slate-500">
@@ -248,57 +321,19 @@ export function TicketBaView({
                 </div>
             </div>
 
-            {/* Interactive Requester Signature Form (shown only if signToken valid & unsigned) */}
+            {/* Mobile Sticky Submit Bar for Requester Signature */}
             {canSign && (
-                <form
-                    onSubmit={handleSubmitSignature}
-                    className="rounded-2xl bg-white border border-slate-200 p-5 shadow-xs space-y-4 print:hidden"
-                >
-                    <div>
-                        <h2 className="text-base font-bold text-slate-900">
-                            Tanda Tangan Pemohon / Penerima Layanan
-                        </h2>
-                        <p className="text-xs text-slate-500 mt-0.5">
-                            Serahkan HP ke pemohon untuk menandatangani Berita Acara di bawah ini, atau pemohon dapat menandatangani melalui link yang dikirim ke WhatsApp-nya.
-                        </p>
-                    </div>
-
-                    {signError && (
-                        <div className="rounded-xl bg-rose-50 border border-rose-200 p-3 text-xs font-medium text-rose-700">
-                            {signError}
-                        </div>
-                    )}
-
-                    <div className="space-y-1.5">
-                        <label className="block text-xs font-bold uppercase tracking-wider text-slate-500">
-                            Nama Terang Pemohon *
-                        </label>
-                        <input
-                            type="text"
-                            required
-                            value={signerName}
-                            onChange={(e) => setSignerName(e.target.value)}
-                            placeholder="Nama lengkap pemohon / petugas ruangan"
-                            className="w-full min-h-[44px] rounded-xl border border-slate-300 bg-white px-3.5 text-base text-slate-900 focus:border-slate-900 focus:outline-none"
-                        />
-                    </div>
-
-                    <div className="space-y-1.5">
-                        <label className="block text-xs font-bold uppercase tracking-wider text-slate-500">
-                            Tanda Tangan *
-                        </label>
-                        <SignaturePad onChange={setSignatureDataUrl} />
-                    </div>
-
+                <div className="sm:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] print:hidden">
                     <button
                         type="submit"
+                        form="ba-sign-form"
                         disabled={savingSign}
-                        className="w-full min-h-[48px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm flex items-center justify-center gap-2 transition disabled:opacity-60 cursor-pointer"
+                        className="w-full min-h-[50px] rounded-2xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-bold text-base flex items-center justify-center gap-2 shadow-md transition disabled:opacity-60"
                     >
-                        {savingSign && <Loader2 className="w-4 h-4 animate-spin" />}
-                        <span>{savingSign ? "Menyimpan Tanda Tangan..." : "Simpan Tanda Tangan & Terbitkan BA"}</span>
+                        {savingSign && <Loader2 className="w-5 h-5 animate-spin" />}
+                        <span>{savingSign ? "Menyimpan..." : "Simpan TTD & Terbitkan BA"}</span>
                     </button>
-                </form>
+                </div>
             )}
         </div>
     );
