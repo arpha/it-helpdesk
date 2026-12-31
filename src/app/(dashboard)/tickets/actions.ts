@@ -20,6 +20,19 @@ type CreateTicketInput = {
     unit_scope?: UnitScope;
 };
 
+type TicketPartInput = {
+    item_id: string;
+    quantity: number;
+    emergency_unit_price?: number;
+};
+
+type EmergencyNewItemInput = {
+    name: string;
+    unit?: string;
+    quantity: number;
+    unit_price: number;
+};
+
 type UpdateTicketInput = {
     id: string;
     title?: string;
@@ -31,7 +44,8 @@ type UpdateTicketInput = {
     location_id?: string;
     asset_id?: string;
     requester_id?: string;
-    parts?: { item_id: string; quantity: number }[];
+    parts?: TicketPartInput[];
+    emergency_new_items?: EmergencyNewItemInput[];
 };
 
 type CompleteTicketInput = {
@@ -40,8 +54,8 @@ type CompleteTicketInput = {
     repair_type?: string;
     category?: string;
     asset_id?: string;
-    parts?: { item_id: string; quantity: number; emergency_unit_price?: number }[];
-    emergency_new_items?: { name: string; unit?: string; quantity: number; unit_price: number }[];
+    parts?: TicketPartInput[];
+    emergency_new_items?: EmergencyNewItemInput[];
 };
 
 type ActionResult = {
@@ -166,6 +180,97 @@ export async function createTicket(input: CreateTicketInput): Promise<ActionResu
     }
 }
 
+async function processEmergencyPartsForTicket({
+    ticketId,
+    performedByUserId,
+    parts,
+    emergencyNewItems,
+    notes,
+}: {
+    ticketId: string;
+    performedByUserId: string;
+    parts: TicketPartInput[];
+    emergencyNewItems: EmergencyNewItemInput[];
+    notes?: string;
+}): Promise<{ success: boolean; error?: string; extraParts: { item_id: string; quantity: number }[] }> {
+    if (parts.length === 0 && emergencyNewItems.length === 0) {
+        return { success: true, extraParts: [] };
+    }
+
+    const supabase = createAdminClient();
+    const { data: ticketRow } = await supabase
+        .from("tickets")
+        .select("unit_scope")
+        .eq("id", ticketId)
+        .single();
+
+    const ticketUnit = (ticketRow?.unit_scope === "ipsrs" ? "ipsrs" : "simrs") as UnitScope;
+    const matchedShortfallParts: MatchedSparepart[] = [];
+
+    if (parts.length > 0) {
+        const { data: dbItems } = await supabase
+            .from("atk_items")
+            .select("id, name, unit, stock_quantity, price")
+            .in(
+                "id",
+                parts.map((p) => p.item_id)
+            );
+
+        const itemMap = new Map((dbItems || []).map((i) => [i.id, i]));
+        for (const p of parts) {
+            const row = itemMap.get(p.item_id);
+            if (!row) continue;
+            const stockQty = typeof row.stock_quantity === "number" ? row.stock_quantity : 0;
+            if (stockQty < p.quantity) {
+                matchedShortfallParts.push({
+                    item_id: row.id,
+                    name: row.name,
+                    unit: row.unit || "pcs",
+                    quantity: p.quantity,
+                    stockQuantity: stockQty,
+                    price: typeof row.price === "number" ? row.price : 0,
+                    unitPriceOverride:
+                        typeof p.emergency_unit_price === "number" && p.emergency_unit_price > 0
+                            ? p.emergency_unit_price
+                            : null,
+                    lowStockWarning: true,
+                });
+            }
+        }
+    }
+
+    const unmatchedForEmergency: UnmatchedSparepart[] = emergencyNewItems.map((n) => ({
+        name: n.name.trim(),
+        unit: n.unit?.trim() || "pcs",
+        quantity: n.quantity,
+        unitPrice: Math.max(0, Math.round(n.unit_price || 0)),
+    }));
+
+    if (matchedShortfallParts.length === 0 && unmatchedForEmergency.length === 0) {
+        return { success: true, extraParts: [] };
+    }
+
+    const emergRes = await createEmergencyPurchaseForTicket({
+        ticketId,
+        ticketShortCode: ticketId.slice(0, 8).toUpperCase(),
+        unitScope: ticketUnit,
+        performedByUserId,
+        matchedParts: matchedShortfallParts,
+        unmatchedItems: unmatchedForEmergency,
+        notes,
+    });
+
+    if (!emergRes.success) {
+        return {
+            success: false,
+            error: emergRes.error || "Gagal mencatat pembelian dadakan",
+            extraParts: [],
+        };
+    }
+
+    return { success: true, extraParts: emergRes.createdItemIds };
+}
+
 export async function updateTicket(input: UpdateTicketInput): Promise<ActionResult> {
     try {
         const supabase = createAdminClient();
@@ -190,16 +295,41 @@ export async function updateTicket(input: UpdateTicketInput): Promise<ActionResu
             return { success: false, error: error.message };
         }
 
-        // Sync parts used if provided
-        if (input.parts !== undefined) {
+        // Sync parts & emergency purchases if provided
+        if (input.parts !== undefined || (input.emergency_new_items && input.emergency_new_items.length > 0)) {
             const authClient = await createClient();
             const { data: { user } } = await authClient.auth.getUser();
+
+            const validParts = (input.parts || []).filter((p) => p.item_id && p.quantity > 0);
+            const newEmergencyItems = (input.emergency_new_items || []).filter(
+                (n) => n.name.trim() && n.quantity > 0
+            );
+
+            let extraParts: { item_id: string; quantity: number }[] = [];
+            if (user && (validParts.length > 0 || newEmergencyItems.length > 0)) {
+                const emerg = await processEmergencyPartsForTicket({
+                    ticketId: input.id,
+                    performedByUserId: user.id,
+                    parts: validParts,
+                    emergencyNewItems: newEmergencyItems,
+                    notes: input.description,
+                });
+                if (!emerg.success) {
+                    return { success: false, error: emerg.error };
+                }
+                extraParts = emerg.extraParts;
+            }
+
+            const combinedParts = [
+                ...validParts.map((p) => ({ item_id: p.item_id, quantity: p.quantity })),
+                ...extraParts,
+            ];
 
             // Delete existing ticket parts
             await supabase.from("ticket_parts").delete().eq("ticket_id", input.id);
 
-            if (input.parts.length > 0) {
-                const ticketParts = input.parts.map((p) => ({
+            if (combinedParts.length > 0) {
+                const ticketParts = combinedParts.map((p) => ({
                     ticket_id: input.id,
                     item_id: p.item_id,
                     quantity: p.quantity,
@@ -208,18 +338,16 @@ export async function updateTicket(input: UpdateTicketInput): Promise<ActionResu
             }
 
             // Sync with ATK Request for sparepart tracking
-            // Check if there is an existing ATK Request linked to this ticket
             const { data: existingAtkReq } = await supabase
                 .from("atk_requests")
                 .select("id, status")
                 .eq("ticket_id", input.id)
                 .single();
 
-            if (input.parts.length > 0) {
-                // Get ticket detail for requester & asset location
+            if (combinedParts.length > 0) {
                 const { data: ticket } = await supabase
                     .from("tickets")
-                    .select("created_by, requester_id, asset_id")
+                    .select("created_by, requester_id, asset_id, unit_scope")
                     .eq("id", input.id)
                     .single();
 
@@ -236,13 +364,13 @@ export async function updateTicket(input: UpdateTicketInput): Promise<ActionResu
                 let reqId = existingAtkReq?.id;
 
                 if (!reqId) {
-                    // Create new ATK request for this ticket
                     const { data: newAtkReq } = await supabase
                         .from("atk_requests")
                         .insert({
                             requester_id: ticket?.requester_id || ticket?.created_by || user?.id,
                             ticket_id: input.id,
                             location_id: assetLocationId,
+                            unit_scope: ticket?.unit_scope || "simrs",
                             notes: `From Ticket - Auto generated`,
                             status: "approved",
                             approved_by: user?.id,
@@ -255,10 +383,9 @@ export async function updateTicket(input: UpdateTicketInput): Promise<ActionResu
                 }
 
                 if (reqId) {
-                    // Update/Replace ATK request items
                     await supabase.from("atk_request_items").delete().eq("request_id", reqId);
 
-                    const requestItems = input.parts.map((p) => ({
+                    const requestItems = combinedParts.map((p) => ({
                         request_id: reqId,
                         item_id: p.item_id,
                         quantity: p.quantity,
@@ -268,7 +395,6 @@ export async function updateTicket(input: UpdateTicketInput): Promise<ActionResu
                     await supabase.from("atk_request_items").insert(requestItems);
                 }
             } else if (existingAtkReq) {
-                // If parts cleared to 0, delete ATK request & items
                 await supabase.from("atk_request_items").delete().eq("request_id", existingAtkReq.id);
                 await supabase.from("atk_requests").delete().eq("id", existingAtkReq.id);
             }
@@ -277,6 +403,7 @@ export async function updateTicket(input: UpdateTicketInput): Promise<ActionResu
         revalidatePath("/tickets");
         revalidatePath("/atk/items");
         revalidatePath("/atk/requests");
+        revalidatePath("/atk/purchase");
         return { success: true };
     } catch (error) {
         return {
@@ -388,7 +515,6 @@ export async function reassignTicket(ticketId: string, newAssigneeId: string): P
 
 export async function completeTicket(input: CompleteTicketInput): Promise<ActionResult> {
     try {
-        const supabase = createAdminClient();
         const authClient = await createClient();
         const { data: { user } } = await authClient.auth.getUser();
 
@@ -401,73 +527,16 @@ export async function completeTicket(input: CompleteTicketInput): Promise<Action
             (n) => n.name.trim() && n.quantity > 0
         );
 
-        let extraPartsFromNewItems: { item_id: string; quantity: number }[] = [];
+        const emerg = await processEmergencyPartsForTicket({
+            ticketId: input.id,
+            performedByUserId: user.id,
+            parts: validParts,
+            emergencyNewItems: newEmergencyItems,
+            notes: input.resolution_notes,
+        });
 
-        if (validParts.length > 0 || newEmergencyItems.length > 0) {
-            const { data: ticketRow } = await supabase
-                .from("tickets")
-                .select("unit_scope")
-                .eq("id", input.id)
-                .single();
-
-            const ticketUnit = (ticketRow?.unit_scope === "ipsrs" ? "ipsrs" : "simrs") as UnitScope;
-
-            const matchedShortfallParts: MatchedSparepart[] = [];
-            if (validParts.length > 0) {
-                const { data: dbItems } = await supabase
-                    .from("atk_items")
-                    .select("id, name, unit, stock_quantity, price")
-                    .in(
-                        "id",
-                        validParts.map((p) => p.item_id)
-                    );
-
-                const itemMap = new Map((dbItems || []).map((i) => [i.id, i]));
-                for (const p of validParts) {
-                    const row = itemMap.get(p.item_id);
-                    if (!row) continue;
-                    const stockQty = typeof row.stock_quantity === "number" ? row.stock_quantity : 0;
-                    if (stockQty < p.quantity) {
-                        matchedShortfallParts.push({
-                            item_id: row.id,
-                            name: row.name,
-                            unit: row.unit || "pcs",
-                            quantity: p.quantity,
-                            stockQuantity: stockQty,
-                            price: typeof row.price === "number" ? row.price : 0,
-                            unitPriceOverride:
-                                typeof p.emergency_unit_price === "number" && p.emergency_unit_price > 0
-                                    ? p.emergency_unit_price
-                                    : null,
-                            lowStockWarning: true,
-                        });
-                    }
-                }
-            }
-
-            const unmatchedForEmergency: UnmatchedSparepart[] = newEmergencyItems.map((n) => ({
-                name: n.name.trim(),
-                unit: n.unit?.trim() || "pcs",
-                quantity: n.quantity,
-                unitPrice: Math.max(0, Math.round(n.unit_price || 0)),
-            }));
-
-            if (matchedShortfallParts.length > 0 || unmatchedForEmergency.length > 0) {
-                const emergRes = await createEmergencyPurchaseForTicket({
-                    ticketId: input.id,
-                    ticketShortCode: input.id.slice(0, 8).toUpperCase(),
-                    unitScope: ticketUnit,
-                    performedByUserId: user.id,
-                    matchedParts: matchedShortfallParts,
-                    unmatchedItems: unmatchedForEmergency,
-                    notes: input.resolution_notes,
-                });
-
-                if (!emergRes.success) {
-                    return { success: false, error: emergRes.error || "Gagal mencatat pembelian dadakan" };
-                }
-                extraPartsFromNewItems = emergRes.createdItemIds;
-            }
+        if (!emerg.success) {
+            return { success: false, error: emerg.error };
         }
 
         const result = await completeTicketCore({
@@ -479,7 +548,7 @@ export async function completeTicket(input: CompleteTicketInput): Promise<Action
             assetId: input.asset_id,
             parts: [
                 ...validParts.map((p) => ({ item_id: p.item_id, quantity: p.quantity })),
-                ...extraPartsFromNewItems,
+                ...emerg.extraParts,
             ],
         });
 

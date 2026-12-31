@@ -413,6 +413,7 @@ export function TicketsClient() {
                 asset_id: formAssetId || undefined,
                 requester_id: formRequester || undefined,
                 parts: formParts.filter(p => p.item_id && p.quantity > 0),
+                emergency_new_items: emergencyNewItems.filter(n => n.name.trim() && n.quantity > 0),
             });
 
             if (result.success) {
@@ -420,6 +421,7 @@ export function TicketsClient() {
                 queryClient.invalidateQueries({ queryKey: ["tickets"] });
                 queryClient.invalidateQueries({ queryKey: ["atk-items"] });
                 queryClient.invalidateQueries({ queryKey: ["atk-requests"] });
+                queryClient.invalidateQueries({ queryKey: ["atk-purchases"] });
                 setIsEditOpen(false);
                 setSelectedTicket(null);
                 resetForm();
@@ -538,6 +540,183 @@ export function TicketsClient() {
         updated[index] = { ...updated[index], [field]: value };
         setEmergencyNewItems(updated);
     };
+
+    const renderSparepartsEditor = () => (
+        <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <Label>Suku Cadang / ATK Digunakan (opsional)</Label>
+                <div className="flex items-center gap-1.5">
+                    <Button type="button" variant="outline" size="sm" onClick={addPart}>
+                        <Plus className="h-3 w-3 mr-1" /> Tambah Barang
+                    </Button>
+                    <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="border-amber-500/40 text-amber-700 dark:text-amber-300 hover:bg-amber-500/10"
+                        onClick={addEmergencyNewItem}
+                    >
+                        <Plus className="h-3 w-3 mr-1" /> Beli Dadakan (Baru)
+                    </Button>
+                </div>
+            </div>
+            {formParts.map((part, idx) => {
+                const selectedItem = itemsData?.data?.find((i) => i.id === part.item_id);
+                const currentStock = selectedItem?.stock_quantity ?? 0;
+                const shortfall = selectedItem ? Math.max(0, part.quantity - Math.max(0, currentStock)) : 0;
+
+                return (
+                    <div key={idx} className="space-y-1.5 rounded-lg border p-2.5 bg-muted/20">
+                        <div className="flex gap-2">
+                            <Popover
+                                open={partsPopoverOpenIdx === idx}
+                                onOpenChange={(open) => setPartsPopoverOpenIdx(open ? idx : null)}
+                            >
+                                <PopoverTrigger asChild>
+                                    <Button
+                                        variant="outline"
+                                        role="combobox"
+                                        className="flex-1 justify-between font-normal"
+                                    >
+                                        {selectedItem
+                                            ? `${selectedItem.name} (Stok: ${currentStock})`
+                                            : "Pilih barang / suku cadang..."}
+                                        <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+                                    </Button>
+                                </PopoverTrigger>
+                                <PopoverContent className="w-[320px] p-0" align="start">
+                                    <Command>
+                                        <CommandInput placeholder="Cari nama barang..." />
+                                        <CommandList>
+                                            <CommandEmpty>Barang tidak ditemukan.</CommandEmpty>
+                                            <CommandGroup>
+                                                {itemsData?.data?.map((item) => (
+                                                    <CommandItem
+                                                        key={item.id}
+                                                        value={item.name}
+                                                        onSelect={() => {
+                                                            updatePart(idx, "item_id", item.id);
+                                                            setPartsPopoverOpenIdx(null);
+                                                        }}
+                                                    >
+                                                        <Check
+                                                            className={`mr-2 h-4 w-4 ${part.item_id === item.id ? "opacity-100" : "opacity-0"}`}
+                                                        />
+                                                        <div className="flex items-center justify-between w-full gap-2">
+                                                            <span className="truncate">{item.name}</span>
+                                                            <span
+                                                                className={`text-xs shrink-0 ${
+                                                                    item.stock_quantity <= 0
+                                                                        ? "text-amber-600 font-medium"
+                                                                        : "text-muted-foreground"
+                                                                }`}
+                                                            >
+                                                                {item.stock_quantity <= 0
+                                                                    ? "Stok: 0 (Dadakan)"
+                                                                    : `Stok: ${item.stock_quantity}`}
+                                                            </span>
+                                                        </div>
+                                                    </CommandItem>
+                                                ))}
+                                            </CommandGroup>
+                                        </CommandList>
+                                    </Command>
+                                </PopoverContent>
+                            </Popover>
+                            <Input
+                                type="number"
+                                value={part.quantity}
+                                onChange={(e) => updatePart(idx, "quantity", parseInt(e.target.value) || 1)}
+                                className="w-20"
+                                min={1}
+                            />
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                onClick={() => removePart(idx)}
+                            >
+                                <X className="h-4 w-4" />
+                            </Button>
+                        </div>
+
+                        {shortfall > 0 && (
+                            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-amber-700 dark:text-amber-300">
+                                <span>
+                                    Stok kurang {shortfall} {selectedItem?.unit || "pcs"} → otomatis dicatat sebagai{" "}
+                                    <strong>Pembelian Dadakan</strong>
+                                </span>
+                                <div className="flex items-center gap-1.5">
+                                    <span>Harga/unit Rp:</span>
+                                    <Input
+                                        type="number"
+                                        min={0}
+                                        placeholder={String(selectedItem?.price || 0)}
+                                        value={part.emergency_unit_price ?? ""}
+                                        onChange={(e) =>
+                                            updatePart(
+                                                idx,
+                                                "emergency_unit_price",
+                                                e.target.value === "" ? undefined : parseInt(e.target.value) || 0
+                                            )
+                                        }
+                                        className="h-7 w-28 text-xs bg-background"
+                                    />
+                                </div>
+                            </div>
+                        )}
+                    </div>
+                );
+            })}
+
+            {emergencyNewItems.map((newItem, idx) => (
+                <div key={`new-${idx}`} className="space-y-2 rounded-lg border border-amber-500/40 bg-amber-500/5 p-2.5">
+                    <div className="flex items-center justify-between text-xs font-semibold text-amber-700 dark:text-amber-300">
+                        <span>Pembelian Dadakan — Barang Baru (Belum di Gudang)</span>
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="h-6 w-6"
+                            onClick={() => removeEmergencyNewItem(idx)}
+                        >
+                            <X className="h-3.5 w-3.5" />
+                        </Button>
+                    </div>
+                    <div className="grid grid-cols-12 gap-2">
+                        <Input
+                            placeholder="Nama barang (misal: MCB 16A)"
+                            value={newItem.name}
+                            onChange={(e) => updateEmergencyNewItem(idx, "name", e.target.value)}
+                            className="col-span-5 h-8 text-xs bg-background"
+                        />
+                        <Input
+                            type="number"
+                            min={1}
+                            placeholder="Qty"
+                            value={newItem.quantity}
+                            onChange={(e) => updateEmergencyNewItem(idx, "quantity", parseInt(e.target.value) || 1)}
+                            className="col-span-2 h-8 text-xs bg-background"
+                        />
+                        <Input
+                            placeholder="Satuan"
+                            value={newItem.unit}
+                            onChange={(e) => updateEmergencyNewItem(idx, "unit", e.target.value)}
+                            className="col-span-2 h-8 text-xs bg-background"
+                        />
+                        <Input
+                            type="number"
+                            min={0}
+                            placeholder="Harga Rp"
+                            value={newItem.unit_price || ""}
+                            onChange={(e) => updateEmergencyNewItem(idx, "unit_price", parseInt(e.target.value) || 0)}
+                            className="col-span-3 h-8 text-xs bg-background"
+                        />
+                    </div>
+                </div>
+            ))}
+        </div>
+    );
 
     const columns: Column<Ticket>[] = [
         {
@@ -1406,120 +1585,7 @@ export function TicketsClient() {
                                 </PopoverContent>
                             </Popover>
                         </div>
-                        <div className="space-y-2">
-                            <Label>Lokasi / Ruangan</Label>
-                            <Popover>
-                                <PopoverTrigger asChild>
-                                    <Button
-                                        variant="outline"
-                                        role="combobox"
-                                        className="w-full justify-between font-normal"
-                                    >
-                                        {formLocationId ? (
-                                            <span className="truncate">
-                                                {locations?.find((l) => l.id === formLocationId)?.name || "Pilih lokasi..."}
-                                            </span>
-                                        ) : (
-                                            <span className="text-muted-foreground">Pilih atau cari lokasi ruangan...</span>
-                                        )}
-                                        <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
-                                    </Button>
-                                </PopoverTrigger>
-                                <PopoverContent className="w-[400px] p-0" align="start">
-                                    <Command>
-                                        <CommandInput placeholder="Cari nama ruangan / unit..." />
-                                        <CommandList className="max-h-[200px]">
-                                            <CommandEmpty>Lokasi tidak ditemukan.</CommandEmpty>
-                                            <CommandGroup>
-                                                {locations?.map((loc) => (
-                                                    <CommandItem
-                                                        key={loc.id}
-                                                        value={loc.name}
-                                                        onSelect={() => {
-                                                            setFormLocationId(loc.id === formLocationId ? "" : loc.id);
-                                                        }}
-                                                    >
-                                                        <Check
-                                                            className={`mr-2 h-4 w-4 ${formLocationId === loc.id ? "opacity-100" : "opacity-0"}`}
-                                                        />
-                                                        <span>{loc.name}</span>
-                                                    </CommandItem>
-                                                ))}
-                                            </CommandGroup>
-                                        </CommandList>
-                                    </Command>
-                                </PopoverContent>
-                            </Popover>
-                        </div>
-                        <div className="space-y-2">
-                            <div className="flex items-center justify-between">
-                                <Label>Suku Cadang / ATK Digunakan (opsional)</Label>
-                                <Button type="button" variant="outline" size="sm" onClick={addPart}>
-                                    <Plus className="h-3 w-3 mr-1" /> Tambah Barang
-                                </Button>
-                            </div>
-                            {formParts.map((part, idx) => (
-                                <div key={idx} className="flex gap-2">
-                                    <Popover
-                                        open={partsPopoverOpenIdx === idx}
-                                        onOpenChange={(open) => setPartsPopoverOpenIdx(open ? idx : null)}
-                                    >
-                                        <PopoverTrigger asChild>
-                                            <Button
-                                                variant="outline"
-                                                role="combobox"
-                                                className="flex-1 justify-between font-normal"
-                                            >
-                                                {part.item_id
-                                                    ? itemsData?.data?.find((i) => i.id === part.item_id)?.name
-                                                    : "Pilih barang / suku cadang..."}
-                                                <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
-                                            </Button>
-                                        </PopoverTrigger>
-                                        <PopoverContent className="w-[300px] p-0" align="start">
-                                            <Command>
-                                                <CommandInput placeholder="Cari nama barang..." />
-                                                <CommandList>
-                                                    <CommandEmpty>Barang tidak ditemukan.</CommandEmpty>
-                                                    <CommandGroup>
-                                                        {itemsData?.data?.map((item) => (
-                                                            <CommandItem
-                                                                key={item.id}
-                                                                value={item.name}
-                                                                onSelect={() => {
-                                                                    updatePart(idx, "item_id", item.id);
-                                                                    setPartsPopoverOpenIdx(null);
-                                                                }}
-                                                            >
-                                                                <Check
-                                                                    className={`mr-2 h-4 w-4 ${part.item_id === item.id ? "opacity-100" : "opacity-0"}`}
-                                                                />
-                                                                {item.name} (Stok: {item.stock_quantity})
-                                                            </CommandItem>
-                                                        ))}
-                                                    </CommandGroup>
-                                                </CommandList>
-                                            </Command>
-                                        </PopoverContent>
-                                    </Popover>
-                                    <Input
-                                        type="number"
-                                        value={part.quantity}
-                                        onChange={(e) => updatePart(idx, "quantity", parseInt(e.target.value) || 1)}
-                                        className="w-20"
-                                        min={1}
-                                    />
-                                    <Button
-                                        type="button"
-                                        variant="ghost"
-                                        size="icon"
-                                        onClick={() => removePart(idx)}
-                                    >
-                                        <X className="h-4 w-4" />
-                                    </Button>
-                                </div>
-                            ))}
-                        </div>
+                        {renderSparepartsEditor()}
                         <div className="flex justify-end gap-2 pt-2">
                             <Button variant="outline" onClick={() => { setIsEditOpen(false); resetForm(); }}>Batal</Button>
                             <Button onClick={handleEdit} disabled={isPending || !formTitle}>
@@ -2166,180 +2232,7 @@ export function TicketsClient() {
                                 </PopoverContent>
                             </Popover>
                         </div>
-                        <div className="space-y-3">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                                <Label>Suku Cadang / ATK Digunakan (opsional)</Label>
-                                <div className="flex items-center gap-1.5">
-                                    <Button type="button" variant="outline" size="sm" onClick={addPart}>
-                                        <Plus className="h-3 w-3 mr-1" /> Tambah Barang
-                                    </Button>
-                                    <Button
-                                        type="button"
-                                        variant="outline"
-                                        size="sm"
-                                        className="border-amber-500/40 text-amber-700 dark:text-amber-300 hover:bg-amber-500/10"
-                                        onClick={addEmergencyNewItem}
-                                    >
-                                        <Plus className="h-3 w-3 mr-1" /> Beli Dadakan (Baru)
-                                    </Button>
-                                </div>
-                            </div>
-                            {formParts.map((part, idx) => {
-                                const selectedItem = itemsData?.data?.find((i) => i.id === part.item_id);
-                                const currentStock = selectedItem?.stock_quantity ?? 0;
-                                const shortfall = selectedItem ? Math.max(0, part.quantity - Math.max(0, currentStock)) : 0;
-
-                                return (
-                                    <div key={idx} className="space-y-1.5 rounded-lg border p-2.5 bg-muted/20">
-                                        <div className="flex gap-2">
-                                            <Popover
-                                                open={partsPopoverOpenIdx === idx}
-                                                onOpenChange={(open) => setPartsPopoverOpenIdx(open ? idx : null)}
-                                            >
-                                                <PopoverTrigger asChild>
-                                                    <Button
-                                                        variant="outline"
-                                                        role="combobox"
-                                                        className="flex-1 justify-between font-normal"
-                                                    >
-                                                        {selectedItem
-                                                            ? `${selectedItem.name} (Stok: ${currentStock})`
-                                                            : "Pilih barang / suku cadang..."}
-                                                        <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
-                                                    </Button>
-                                                </PopoverTrigger>
-                                                <PopoverContent className="w-[320px] p-0" align="start">
-                                                    <Command>
-                                                        <CommandInput placeholder="Cari nama barang..." />
-                                                        <CommandList>
-                                                            <CommandEmpty>Barang tidak ditemukan.</CommandEmpty>
-                                                            <CommandGroup>
-                                                                {itemsData?.data?.map((item) => (
-                                                                    <CommandItem
-                                                                        key={item.id}
-                                                                        value={item.name}
-                                                                        onSelect={() => {
-                                                                            updatePart(idx, "item_id", item.id);
-                                                                            setPartsPopoverOpenIdx(null);
-                                                                        }}
-                                                                    >
-                                                                        <Check
-                                                                            className={`mr-2 h-4 w-4 ${part.item_id === item.id ? "opacity-100" : "opacity-0"}`}
-                                                                        />
-                                                                        <div className="flex items-center justify-between w-full gap-2">
-                                                                            <span className="truncate">{item.name}</span>
-                                                                            <span
-                                                                                className={`text-xs shrink-0 ${
-                                                                                    item.stock_quantity <= 0
-                                                                                        ? "text-amber-600 font-medium"
-                                                                                        : "text-muted-foreground"
-                                                                                }`}
-                                                                            >
-                                                                                {item.stock_quantity <= 0
-                                                                                    ? "Stok: 0 (Dadakan)"
-                                                                                    : `Stok: ${item.stock_quantity}`}
-                                                                            </span>
-                                                                        </div>
-                                                                    </CommandItem>
-                                                                ))}
-                                                            </CommandGroup>
-                                                        </CommandList>
-                                                    </Command>
-                                                </PopoverContent>
-                                            </Popover>
-                                            <Input
-                                                type="number"
-                                                value={part.quantity}
-                                                onChange={(e) => updatePart(idx, "quantity", parseInt(e.target.value) || 1)}
-                                                className="w-20"
-                                                min={1}
-                                            />
-                                            <Button
-                                                type="button"
-                                                variant="ghost"
-                                                size="icon"
-                                                onClick={() => removePart(idx)}
-                                            >
-                                                <X className="h-4 w-4" />
-                                            </Button>
-                                        </div>
-
-                                        {shortfall > 0 && (
-                                            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-amber-700 dark:text-amber-300">
-                                                <span>
-                                                    Stok kurang {shortfall} {selectedItem?.unit || "pcs"} → otomatis dicatat sebagai{" "}
-                                                    <strong>Pembelian Dadakan</strong>
-                                                </span>
-                                                <div className="flex items-center gap-1.5">
-                                                    <span>Harga/unit Rp:</span>
-                                                    <Input
-                                                        type="number"
-                                                        min={0}
-                                                        placeholder={String(selectedItem?.price || 0)}
-                                                        value={part.emergency_unit_price ?? ""}
-                                                        onChange={(e) =>
-                                                            updatePart(
-                                                                idx,
-                                                                "emergency_unit_price",
-                                                                e.target.value === "" ? undefined : parseInt(e.target.value) || 0
-                                                            )
-                                                        }
-                                                        className="h-7 w-28 text-xs bg-background"
-                                                    />
-                                                </div>
-                                            </div>
-                                        )}
-                                    </div>
-                                );
-                            })}
-
-                            {emergencyNewItems.map((newItem, idx) => (
-                                <div key={`new-${idx}`} className="space-y-2 rounded-lg border border-amber-500/40 bg-amber-500/5 p-2.5">
-                                    <div className="flex items-center justify-between text-xs font-semibold text-amber-700 dark:text-amber-300">
-                                        <span>Pembelian Dadakan — Barang Baru (Belum di Gudang)</span>
-                                        <Button
-                                            type="button"
-                                            variant="ghost"
-                                            size="icon"
-                                            className="h-6 w-6"
-                                            onClick={() => removeEmergencyNewItem(idx)}
-                                        >
-                                            <X className="h-3.5 w-3.5" />
-                                        </Button>
-                                    </div>
-                                    <div className="grid grid-cols-12 gap-2">
-                                        <Input
-                                            placeholder="Nama barang (misal: MCB 16A)"
-                                            value={newItem.name}
-                                            onChange={(e) => updateEmergencyNewItem(idx, "name", e.target.value)}
-                                            className="col-span-5 h-8 text-xs bg-background"
-                                        />
-                                        <Input
-                                            type="number"
-                                            min={1}
-                                            placeholder="Qty"
-                                            value={newItem.quantity}
-                                            onChange={(e) => updateEmergencyNewItem(idx, "quantity", parseInt(e.target.value) || 1)}
-                                            className="col-span-2 h-8 text-xs bg-background"
-                                        />
-                                        <Input
-                                            placeholder="Satuan"
-                                            value={newItem.unit}
-                                            onChange={(e) => updateEmergencyNewItem(idx, "unit", e.target.value)}
-                                            className="col-span-2 h-8 text-xs bg-background"
-                                        />
-                                        <Input
-                                            type="number"
-                                            min={0}
-                                            placeholder="Harga Rp"
-                                            value={newItem.unit_price || ""}
-                                            onChange={(e) => updateEmergencyNewItem(idx, "unit_price", parseInt(e.target.value) || 0)}
-                                            className="col-span-3 h-8 text-xs bg-background"
-                                        />
-                                    </div>
-                                </div>
-                            ))}
-                        </div>
+                        {renderSparepartsEditor()}
 
                         <div className="flex justify-end gap-2 pt-2">
                             <Button variant="outline" onClick={() => setIsCompleteOpen(false)}>Batal</Button>

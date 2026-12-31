@@ -41,6 +41,22 @@ const AI_MODELS = [
     "llama-3.3-70b-versatile",
 ];
 
+function extractExplicitPrices(text: string): number[] {
+    const prices: number[] = [];
+    const rpMatches = text.matchAll(/(?:rp\.?\s*|harga\s+)(\d[\d.]*)/gi);
+    for (const m of rpMatches) {
+        const digits = (m[1] || "").replace(/\./g, "");
+        const val = Number.parseInt(digits, 10);
+        if (!Number.isNaN(val) && val > 0) prices.push(val);
+    }
+    const shortMatches = text.matchAll(/\b(\d+(?:[.,]\d+)?)\s*(rb|ribu|k)\b/gi);
+    for (const m of shortMatches) {
+        const num = Number.parseFloat((m[1] || "0").replace(",", "."));
+        if (!Number.isNaN(num) && num > 0) prices.push(Math.round(num * 1000));
+    }
+    return prices;
+}
+
 /**
  * Extracts sparepart/material usage (and optional purchase price / emergency flag)
  * from WhatsApp completion notes using Groq AI and matches against active `atk_items`.
@@ -53,9 +69,10 @@ export async function resolveSparepartsFromTextWithAI({
     unitScope: UnitScope;
 }): Promise<SparepartResolutionResult> {
     const cleanNotes = notesText.trim();
-    const hasEmergencyKeyword = /#dadakan|#belidadakan|beli\s+dadakan|beli\s+sendiri|beli\s+luar/i.test(
-        cleanNotes
-    );
+    const explicitPrices = extractExplicitPrices(cleanNotes);
+    const hasEmergencyKeyword =
+        /#dadakan|#belidadakan|beli\s+dadakan|beli\s+sendiri|beli\s+luar/i.test(cleanNotes) ||
+        explicitPrices.length > 0;
 
     if (!cleanNotes || !GROQ_API_KEY) {
         return {
@@ -190,7 +207,24 @@ Balas HANYA JSON valid tanpa markdown dengan format:
                     }
                 }
 
+                const fallbackPrice = explicitPrices.length === 1 ? explicitPrices[0] : 0;
+                if (fallbackPrice > 0) {
+                    const itemsWithoutPrice = [
+                        ...matchedParts.filter((p) => p.lowStockWarning && !p.unitPriceOverride),
+                        ...unmatchedItems.filter((u) => u.unitPrice <= 0),
+                    ];
+                    if (itemsWithoutPrice.length === 1) {
+                        const target = itemsWithoutPrice[0];
+                        if ("unitPriceOverride" in target) {
+                            target.unitPriceOverride = fallbackPrice;
+                        } else {
+                            target.unitPrice = fallbackPrice;
+                        }
+                    }
+                }
+
                 const hasPriceMention =
+                    explicitPrices.length > 0 ||
                     matchedParts.some((p) => p.unitPriceOverride !== null) ||
                     unmatchedItems.some((u) => u.unitPrice > 0);
 
