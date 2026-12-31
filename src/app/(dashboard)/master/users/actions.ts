@@ -3,7 +3,7 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { revalidatePath } from "next/cache";
 
-type StaffRole = "admin" | "user" | "staff_it" | "manager_it" | "staff_ipsrs" | "manager_ipsrs";
+type StaffRole = string;
 
 type CreateUserInput = {
     email: string;

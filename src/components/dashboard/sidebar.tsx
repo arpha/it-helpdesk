@@ -60,6 +60,7 @@ import { UserMenu } from "./user-menu";
 import { useAuthStore } from "@/stores/auth-store";
 import { useSidebarPendingCounts } from "@/hooks/api/use-sidebar-pending-counts";
 import { useUnitScope } from "@/hooks/use-unit-scope";
+import { usePermissions } from "@/hooks/api/use-permissions";
 import { UNIT_META, UnitScope } from "@/lib/unit-scope";
 
 type MenuItem = {
@@ -175,6 +176,11 @@ const menuGroups: MenuGroup[] = [
                 href: "/master/ticket-categories",
                 icon: Tag,
             },
+            {
+                title: "Role & Hak Akses",
+                href: "/master/roles",
+                icon: ShieldCheck,
+            },
         ],
     },
     {
@@ -283,6 +289,7 @@ export function Sidebar() {
     const { user } = useAuthStore();
     const role = user?.role || "user";
     const { unitScope, setUnitScope, canSwitch } = useUnitScope();
+    const { canAccessRoute } = usePermissions();
 
     const UnitSwitcherBox = ({ collapsed }: { collapsed?: boolean }) => {
         if (collapsed) {
@@ -357,51 +364,32 @@ export function Sidebar() {
         );
     };
 
-    // Filter menu items and groups based on role & active unit_scope
-    const filteredMenuItems = menuItems.filter(item => {
+    // Filter menu items and groups based on dynamic RBAC permissions & active unit_scope
+    const filteredMenuItems = menuItems.filter((item) => {
         if (role === "admin") return true;
-        if (role === "user") {
-            return item.href === "/dashboard";
-        }
-        return true;
+        return canAccessRoute(item.href);
     });
 
-    const filteredMenuGroups = menuGroups.map(group => {
-        // Filter out IT-only menus when active unit is IPSRS
-        let items = group.items;
-        if (unitScope === "ipsrs") {
-            items = items.filter(
-                (item) =>
-                    item.href !== "/master/fingerprints" &&
-                    item.href !== "/master/server-logbook" &&
-                    item.href !== "/tools/convert"
-            );
-        }
+    const filteredMenuGroups = menuGroups
+        .map((group) => {
+            let items = group.items.filter((item) => {
+                if (role === "admin") return true;
+                return canAccessRoute(item.href);
+            });
 
-        // Hide SOP & Pedoman for IPSRS roles
-        if (
-            group.title === "SOP & Pedoman" &&
-            (role === "staff_ipsrs" || role === "manager_ipsrs")
-        ) {
-            return null;
-        }
-
-        // Special case for "user" role
-        if (role === "user") {
-            if (group.title === "Helpdesk") {
-                return {
-                    ...group,
-                    items: items.filter(item => item.href === "/qr-generator")
-                };
+            // Filter out IT-only menus when active unit is IPSRS
+            if (unitScope === "ipsrs") {
+                items = items.filter(
+                    (item) =>
+                        item.href !== "/master/fingerprints" &&
+                        item.href !== "/master/server-logbook" &&
+                        item.href !== "/tools/convert"
+                );
             }
-            if (group.title === "Inventaris Laporan") {
-                return { ...group, items };
-            }
-            return null;
-        }
 
-        return { ...group, items };
-    }).filter(group => group !== null && group.items.length > 0) as MenuGroup[];
+            return { ...group, items };
+        })
+        .filter((group) => group.items.length > 0) as MenuGroup[];
 
     const SidebarContent = () => (
         <nav className="flex flex-col gap-1.5 px-3 py-2">

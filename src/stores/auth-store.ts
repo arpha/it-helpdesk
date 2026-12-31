@@ -7,7 +7,8 @@ export type UserRole =
     | "staff_it"
     | "manager_it"
     | "staff_ipsrs"
-    | "manager_ipsrs";
+    | "manager_ipsrs"
+    | (string & {});
 
 export type UserProfile = {
     id: string;

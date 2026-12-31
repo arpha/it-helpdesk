@@ -2,6 +2,7 @@ import { ReactNode } from "react";
 import { Sidebar } from "@/components/dashboard/sidebar";
 import { Header } from "@/components/dashboard/header";
 import { UserInitializer } from "@/components/auth/user-initializer";
+import { RoutePermissionGuard } from "@/components/auth/route-permission-guard";
 import { ChatWidget } from "@/components/ai/chat-widget";
 import { cookies } from "next/headers";
 import { UserProfile } from "@/stores/auth-store";
@@ -32,6 +33,7 @@ export default async function DashboardLayout({ children }: DashboardLayoutProps
         <div className="flex h-screen overflow-hidden bg-background">
             {/* Initialize user store */}
             <UserInitializer user={user} />
+            <RoutePermissionGuard />
 
             {/* Sidebar - hidden on mobile, visible on desktop */}
             <div className="hidden md:flex h-full">

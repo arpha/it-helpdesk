@@ -46,6 +46,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { createUser, updateUser, deleteUser, uploadAvatar, importUsersBatch, revalidateUsersPath, getUserEmail, BulkImportUsersResult } from "../actions";
 import * as XLSX from "xlsx";
 import { Progress } from "@/components/ui/progress";
+import { useRoles } from "@/hooks/api/use-permissions";
 
 const roleColors: Record<string, string> = {
     admin: "bg-red-500/10 text-red-500 hover:bg-red-500/20",
@@ -55,17 +56,6 @@ const roleColors: Record<string, string> = {
     staff_ipsrs: "bg-amber-500/10 text-amber-600 hover:bg-amber-500/20",
     manager_ipsrs: "bg-orange-500/10 text-orange-600 hover:bg-orange-500/20",
 };
-
-const roleLabels: Record<string, string> = {
-    admin: "Admin",
-    user: "User",
-    staff_it: "Staff IT (SIMRS)",
-    manager_it: "Manager IT (SIMRS)",
-    staff_ipsrs: "Staff IPSRS",
-    manager_ipsrs: "Manager IPSRS",
-};
-
-const roles = ["admin", "user", "staff_it", "manager_it", "staff_ipsrs", "manager_ipsrs"] as const;
 
 function getInitials(name: string): string {
     return name
@@ -77,6 +67,12 @@ function getInitials(name: string): string {
 }
 
 export default function UsersClient() {
+    const { data: dynamicRoles } = useRoles();
+    const roles = (dynamicRoles || []).map((r) => r.slug);
+    const roleLabels: Record<string, string> = Object.fromEntries(
+        (dynamicRoles || []).map((r) => [r.slug, r.name])
+    );
+
     const { page, limit, search, searchInput, setPage, setLimit, setSearch } =
         useDataTable();
     const queryClient = useQueryClient();
@@ -288,7 +284,7 @@ export default function UsersClient() {
     };
 
     const handleDownloadTemplate = () => {
-        const roleOptions = ["user", "admin", "staff_it", "manager_it"];
+        const roleOptions = roles.length > 0 ? roles : ["user", "admin", "staff_it", "manager_it"];
 
         // Create template data with example
         const template = [
@@ -368,7 +364,7 @@ export default function UsersClient() {
                 password: addPassword,
                 username: addUsername,
                 full_name: addFullName,
-                role: addRole as "admin" | "user" | "staff_it" | "manager_it",
+                role: addRole,
                 avatar_url: avatarUrl,
                 whatsapp_phone: addWhatsapp || null,
             });
@@ -410,7 +406,7 @@ export default function UsersClient() {
                 id: selectedUser.id,
                 username: editUsername || undefined,
                 full_name: editFullName,
-                role: editRole as "admin" | "user" | "staff_it" | "manager_it",
+                role: editRole,
                 avatar_url: avatarUrl,
                 whatsapp_phone: editWhatsapp || null,
             });
@@ -483,7 +479,7 @@ export default function UsersClient() {
             header: "Role",
             cell: (row) => (
                 <Badge variant="secondary" className={roleColors[row.role]}>
-                    {roleLabels[row.role]}
+                    {roleLabels[row.role] || row.role}
                 </Badge>
             ),
         },
@@ -818,7 +814,7 @@ export default function UsersClient() {
                                 <div>
                                     <p className="font-medium text-lg">{selectedUser.full_name || "-"}</p>
                                     <Badge variant="secondary" className={roleColors[selectedUser.role]}>
-                                        {roleLabels[selectedUser.role]}
+                                        {roleLabels[selectedUser.role] || selectedUser.role}
                                     </Badge>
                                 </div>
                             </div>
