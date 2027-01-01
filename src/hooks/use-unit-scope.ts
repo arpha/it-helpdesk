@@ -55,12 +55,19 @@ export function useUnitScope() {
             if (!canSwitch && lockedUnit && nextUnit !== lockedUnit) {
                 return;
             }
+            if (nextUnit === unitScope) {
+                return;
+            }
             writeUnitCookie(nextUnit);
             setCookieUnit(nextUnit);
-            queryClient.invalidateQueries();
+            queryClient.clear();
+            if (typeof window !== "undefined") {
+                window.location.reload();
+                return;
+            }
             router.refresh();
         },
-        [canSwitch, lockedUnit, queryClient, router]
+        [canSwitch, lockedUnit, unitScope, queryClient, router]
     );
 
     return {
