@@ -15,6 +15,10 @@ type CreateAssetInput = {
     useful_life_years?: number;
     status?: string;
     ownership_status?: string;
+    vendor_id?: string | null;
+    lease_start_date?: string | null;
+    lease_end_date?: string | null;
+    monthly_lease_cost?: number | null;
     location_id?: string;
     assigned_to?: string;
     parent_asset_id?: string | null;
@@ -92,6 +96,10 @@ export async function createAsset(input: CreateAssetInput): Promise<ActionResult
                 useful_life_years: input.useful_life_years || 5,
                 status: input.status || "active",
                 ownership_status: input.ownership_status || "purchase",
+                vendor_id: input.vendor_id || null,
+                lease_start_date: input.lease_start_date || null,
+                lease_end_date: input.lease_end_date || null,
+                monthly_lease_cost: input.monthly_lease_cost ?? 0,
                 location_id: input.location_id || null,
                 assigned_to: input.assigned_to || null,
                 parent_asset_id: input.parent_asset_id || null,
@@ -148,6 +156,10 @@ export async function updateAsset(input: UpdateAssetInput): Promise<ActionResult
                 useful_life_years: input.useful_life_years || 5,
                 status: input.status || "active",
                 ownership_status: input.ownership_status || "purchase",
+                vendor_id: input.vendor_id || null,
+                lease_start_date: input.lease_start_date || null,
+                lease_end_date: input.lease_end_date || null,
+                monthly_lease_cost: input.monthly_lease_cost ?? 0,
                 location_id: input.location_id || null,
                 assigned_to: input.assigned_to || null,
                 parent_asset_id: input.parent_asset_id || null,

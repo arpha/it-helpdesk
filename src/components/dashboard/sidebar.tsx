@@ -215,7 +215,7 @@ const menuGroups: MenuGroup[] = [
         ],
     },
     {
-        title: "Manajemen Aset IT",
+        title: "Manajemen Aset",
         icon: MonitorCog,
         items: [
             {

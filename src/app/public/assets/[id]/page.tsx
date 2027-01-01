@@ -5,6 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Monitor, MapPin, User, Calendar, Tag, Info, Wrench, Link2 } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
+import { PublicAssetActions } from "./_components/public-asset-actions";
 
 const statusLabels: Record<string, string> = {
     active: "Active",
@@ -51,8 +52,9 @@ export default async function PublicAssetPage({ params }: PageProps) {
         notFound();
     }
 
-    // Fetch maintenance history + parent/peripheral relations in parallel
-    const [{ data: maintenanceHistory }, { data: parentAsset }, { data: peripherals }] = await Promise.all([
+    // Fetch maintenance history + parent/peripheral relations + active vendors in parallel
+    const assetUnit = asset.unit_scope === "ipsrs" ? "ipsrs" : "simrs";
+    const [{ data: maintenanceHistory }, { data: parentAsset }, { data: peripherals }, { data: vendorsList }] = await Promise.all([
         supabase
             .from("asset_maintenance")
             .select(`
@@ -62,6 +64,9 @@ export default async function PublicAssetPage({ params }: PageProps) {
                 cost,
                 performed_at,
                 performed_by,
+                verification_status,
+                before_photo_url,
+                after_photo_url,
                 created_at
             `)
             .eq("asset_id", id)
@@ -78,6 +83,12 @@ export default async function PublicAssetPage({ params }: PageProps) {
             .from("assets")
             .select("id, asset_code, name, status, connection_note, asset_categories(name)")
             .eq("parent_asset_id", id)
+            .order("name", { ascending: true }),
+        supabase
+            .from("vendors")
+            .select("id, name")
+            .eq("unit_scope", assetUnit)
+            .eq("is_active", true)
             .order("name", { ascending: true }),
     ]);
 
@@ -103,9 +114,20 @@ export default async function PublicAssetPage({ params }: PageProps) {
                         </div>
                         <CardTitle className="text-2xl font-bold">{asset.name}</CardTitle>
                         <p className="text-white/60 font-mono">{asset.asset_code}</p>
-                        <Badge className={`mt-2 ${statusColors[asset.status]}`}>
-                            {statusLabels[asset.status]}
-                        </Badge>
+                        <div className="flex items-center justify-center gap-2 mt-2 flex-wrap">
+                            <Badge className={statusColors[asset.status]}>
+                                {statusLabels[asset.status]}
+                            </Badge>
+                            <Badge
+                                className={
+                                    asset.ownership_status === "rent"
+                                        ? "bg-blue-500/20 text-blue-200 border border-blue-400/30"
+                                        : "bg-white/10 text-white/80 border border-white/20"
+                                }
+                            >
+                                {asset.ownership_status === "rent" ? "Aset Sewa" : "Aset Beli"}
+                            </Badge>
+                        </div>
                     </CardHeader>
                     <CardContent className="pt-6 space-y-4">
                         <div className="grid gap-4">
@@ -253,6 +275,15 @@ export default async function PublicAssetPage({ params }: PageProps) {
                         </CardContent>
                     </Card>
                 )}
+
+                {/* Public QR Actions: Report Issue & Third-Party Vendor Maintenance */}
+                <PublicAssetActions
+                    assetId={asset.id}
+                    assetName={asset.name}
+                    ownershipStatus={asset.ownership_status || "purchase"}
+                    defaultVendorId={asset.vendor_id || null}
+                    vendors={(vendorsList || []) as { id: string; name: string }[]}
+                />
 
                 {/* Maintenance History */}
                 {maintenanceHistory && maintenanceHistory.length > 0 && (

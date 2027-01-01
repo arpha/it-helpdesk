@@ -4,6 +4,7 @@ import { useState, useTransition } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useDataTable } from "@/hooks/use-data-table";
 import { useAssets, useAllAssetsSummary, Asset } from "@/hooks/api/use-assets";
+import { useVendors } from "@/hooks/api/use-asset-maintenance";
 import { useAllAssetCategories } from "@/hooks/api/use-asset-categories";
 import { useLocations } from "@/hooks/api/use-locations";
 import { useAllUsers } from "@/hooks/api/use-all-users";
@@ -146,6 +147,7 @@ export default function AssetsClient() {
     const { data: allAssetsSummary } = useAllAssetsSummary();
     const { data: categories } = useAllAssetCategories();
     const { data: locations } = useLocations();
+    const { data: vendorsData } = useVendors();
     const { data: users } = useAllUsers();
 
     // Modal states
@@ -172,6 +174,10 @@ export default function AssetsClient() {
     const [formUsefulLife, setFormUsefulLife] = useState("5");
     const [formStatus, setFormStatus] = useState("active");
     const [formOwnershipStatus, setFormOwnershipStatus] = useState("purchase");
+    const [formVendorId, setFormVendorId] = useState("");
+    const [formLeaseStartDate, setFormLeaseStartDate] = useState("");
+    const [formLeaseEndDate, setFormLeaseEndDate] = useState("");
+    const [formMonthlyLeaseCost, setFormMonthlyLeaseCost] = useState("");
     const [formLocationId, setFormLocationId] = useState("");
     const [formAssignedTo, setFormAssignedTo] = useState("");
     const [formParentAssetId, setFormParentAssetId] = useState("");
@@ -205,6 +211,10 @@ export default function AssetsClient() {
         setFormUsefulLife("5");
         setFormStatus("active");
         setFormOwnershipStatus("purchase");
+        setFormVendorId("");
+        setFormLeaseStartDate("");
+        setFormLeaseEndDate("");
+        setFormMonthlyLeaseCost("");
         setFormLocationId("");
         setFormAssignedTo("");
         setFormParentAssetId("");
@@ -245,6 +255,18 @@ export default function AssetsClient() {
         setFormUsefulLife(asset.useful_life_years.toString());
         setFormStatus(asset.status);
         setFormOwnershipStatus(asset.ownership_status || "purchase");
+        const assetExtra = asset as unknown as {
+            vendor_id?: string | null;
+            lease_start_date?: string | null;
+            lease_end_date?: string | null;
+            monthly_lease_cost?: number | null;
+        };
+        setFormVendorId(assetExtra.vendor_id || "");
+        setFormLeaseStartDate(assetExtra.lease_start_date || "");
+        setFormLeaseEndDate(assetExtra.lease_end_date || "");
+        setFormMonthlyLeaseCost(
+            assetExtra.monthly_lease_cost ? String(assetExtra.monthly_lease_cost) : ""
+        );
         setFormLocationId(asset.location_id || "");
         setFormAssignedTo(asset.assigned_to || "");
         setFormParentAssetId(asset.parent_asset_id || "");
@@ -310,6 +332,10 @@ export default function AssetsClient() {
                 useful_life_years: parseInt(formUsefulLife) || 5,
                 status: formStatus,
                 ownership_status: formOwnershipStatus,
+                vendor_id: formVendorId || null,
+                lease_start_date: formLeaseStartDate || null,
+                lease_end_date: formLeaseEndDate || null,
+                monthly_lease_cost: formMonthlyLeaseCost ? parseFloat(formMonthlyLeaseCost) || 0 : 0,
                 location_id: formLocationId || undefined,
                 assigned_to: formAssignedTo || undefined,
                 parent_asset_id: formParentAssetId || null,
@@ -366,6 +392,10 @@ export default function AssetsClient() {
                 useful_life_years: parseInt(formUsefulLife) || 5,
                 status: formStatus,
                 ownership_status: formOwnershipStatus,
+                vendor_id: formVendorId || null,
+                lease_start_date: formLeaseStartDate || null,
+                lease_end_date: formLeaseEndDate || null,
+                monthly_lease_cost: formMonthlyLeaseCost ? parseFloat(formMonthlyLeaseCost) || 0 : 0,
                 location_id: formLocationId || undefined,
                 assigned_to: formAssignedTo || undefined,
                 parent_asset_id: formParentAssetId || null,
@@ -1494,6 +1524,62 @@ export default function AssetsClient() {
                                 </div>
                             </div>
                         </div>
+
+                        {/* Row 1.5b: Vendor & Lease Details (when Sewa) */}
+                        {formOwnershipStatus === "rent" && (
+                            <div className="rounded-lg border border-blue-500/30 bg-blue-500/5 p-3 space-y-3">
+                                <div className="text-xs font-semibold text-blue-600 dark:text-blue-400">
+                                    Informasi Vendor & Kontrak Sewa
+                                </div>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                    <div className="space-y-1.5">
+                                        <Label>Vendor Penyewa</Label>
+                                        <Select
+                                            value={formVendorId || "none"}
+                                            onValueChange={(v) => setFormVendorId(v === "none" ? "" : v)}
+                                        >
+                                            <SelectTrigger>
+                                                <SelectValue placeholder="Pilih vendor..." />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value="none">-- Pilih Vendor --</SelectItem>
+                                                {(vendorsData || []).map((v) => (
+                                                    <SelectItem key={v.id} value={v.id}>
+                                                        {v.name}
+                                                    </SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+                                    <div className="space-y-1.5">
+                                        <Label>Biaya Sewa / Bulan (Rp)</Label>
+                                        <Input
+                                            type="number"
+                                            min={0}
+                                            placeholder="0"
+                                            value={formMonthlyLeaseCost}
+                                            onChange={(e) => setFormMonthlyLeaseCost(e.target.value)}
+                                        />
+                                    </div>
+                                    <div className="space-y-1.5">
+                                        <Label>Tanggal Mulai Sewa</Label>
+                                        <Input
+                                            type="date"
+                                            value={formLeaseStartDate}
+                                            onChange={(e) => setFormLeaseStartDate(e.target.value)}
+                                        />
+                                    </div>
+                                    <div className="space-y-1.5">
+                                        <Label>Tanggal Berakhir Sewa</Label>
+                                        <Input
+                                            type="date"
+                                            value={formLeaseEndDate}
+                                            onChange={(e) => setFormLeaseEndDate(e.target.value)}
+                                        />
+                                    </div>
+                                </div>
+                            </div>
+                        )}
 
                         {/* Row 1.6: Barcode Status (FORMS) */}
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

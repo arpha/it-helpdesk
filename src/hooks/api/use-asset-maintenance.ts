@@ -5,6 +5,16 @@ import { createClient } from "@/lib/supabase/client";
 import { useUnitScope } from "@/hooks/use-unit-scope";
 import { UnitScope } from "@/lib/unit-scope";
 
+export type VendorItem = {
+    id: string;
+    unit_scope: UnitScope;
+    name: string;
+    pic_name: string | null;
+    phone: string | null;
+    service_pin: string;
+    is_active: boolean;
+};
+
 export type AssetMaintenance = {
     id: string;
     asset_id: string;
@@ -17,9 +27,19 @@ export type AssetMaintenance = {
     notes: string | null;
     created_by: string | null;
     created_at: string;
+    executor_type?: "internal" | "vendor";
+    vendor_id?: string | null;
+    vendor_technician_name?: string | null;
+    work_order_number?: string | null;
+    before_photo_url?: string | null;
+    after_photo_url?: string | null;
+    vendor_signature_url?: string | null;
+    verification_status?: "pending_verification" | "verified" | "rejected";
+    verified_at?: string | null;
     assets: {
         name: string;
         asset_code: string;
+        ownership_status?: string | null;
     } | null;
 };
 
@@ -48,7 +68,7 @@ async function fetchMaintenance(params: UseMaintenanceParams): Promise<Maintenan
         .select(
             `
             *,
-            assets!inner(name, asset_code)
+            assets!inner(name, asset_code, ownership_status)
         `,
             { count: "exact" }
         )
@@ -83,6 +103,25 @@ export function useAssetMaintenance(params: UseMaintenanceParams) {
     return useQuery({
         queryKey: ["asset-maintenance", unitScope, params.page, params.limit, params.assetId, params.search],
         queryFn: () => fetchMaintenance({ ...params, unitScope }),
+    });
+}
+
+export function useVendors() {
+    const { unitScope } = useUnitScope();
+    return useQuery({
+        queryKey: ["vendors", unitScope],
+        queryFn: async (): Promise<VendorItem[]> => {
+            const supabase = createClient();
+            const { data, error } = await supabase
+                .from("vendors")
+                .select("*")
+                .eq("unit_scope", unitScope)
+                .eq("is_active", true)
+                .order("name", { ascending: true });
+
+            if (error) return [];
+            return (data as VendorItem[]) || [];
+        },
     });
 }
 

@@ -100,6 +100,115 @@ export async function updateMaintenance(input: UpdateMaintenanceInput): Promise<
     }
 }
 
+export async function verifyVendorMaintenance(input: {
+    id: string;
+    decision: "verified" | "rejected";
+    notes?: string;
+}): Promise<ActionResult> {
+    try {
+        const supabase = createAdminClient();
+        const authClient = await createClient();
+        const {
+            data: { user },
+        } = await authClient.auth.getUser();
+
+        if (!user) {
+            return { success: false, error: "Not authenticated" };
+        }
+
+        const { error } = await supabase
+            .from("asset_maintenance")
+            .update({
+                verification_status: input.decision,
+                verified_by: user.id,
+                verified_at: new Date().toISOString(),
+                verification_notes: input.notes?.trim() || null,
+            })
+            .eq("id", input.id);
+
+        if (error) {
+            return { success: false, error: error.message };
+        }
+
+        revalidatePath("/assets/maintenance");
+        return { success: true };
+    } catch (error) {
+        return {
+            success: false,
+            error: error instanceof Error ? error.message : "Unknown error",
+        };
+    }
+}
+
+export async function createVendor(input: {
+    name: string;
+    pic_name?: string;
+    phone?: string;
+    service_pin: string;
+}): Promise<ActionResult> {
+    try {
+        const supabase = createAdminClient();
+        const authClient = await createClient();
+        const {
+            data: { user },
+        } = await authClient.auth.getUser();
+
+        if (!user) {
+            return { success: false, error: "Not authenticated" };
+        }
+
+        const { unitScope } = await getServerUnitScope();
+        const { data, error } = await supabase
+            .from("vendors")
+            .insert({
+                unit_scope: unitScope,
+                name: input.name.trim(),
+                pic_name: input.pic_name?.trim() || null,
+                phone: input.phone?.trim() || null,
+                service_pin: input.service_pin.trim() || "1234",
+                is_active: true,
+            })
+            .select("id")
+            .single();
+
+        if (error) {
+            return { success: false, error: error.message };
+        }
+
+        revalidatePath("/assets/maintenance");
+        revalidatePath("/assets");
+        return { success: true, id: data.id };
+    } catch (error) {
+        return {
+            success: false,
+            error: error instanceof Error ? error.message : "Unknown error",
+        };
+    }
+}
+
+export async function deleteVendor(vendorId: string): Promise<ActionResult> {
+    try {
+        const supabase = createAdminClient();
+        const { error } = await supabase
+            .from("vendors")
+            .update({ is_active: false })
+            .eq("id", vendorId);
+
+        if (error) {
+            return { success: false, error: error.message };
+        }
+
+        revalidatePath("/assets/maintenance");
+        revalidatePath("/assets");
+        return { success: true };
+    } catch (error) {
+        return {
+            success: false,
+            error: error instanceof Error ? error.message : "Unknown error",
+        };
+    }
+}
+
 export async function deleteMaintenance(id: string): Promise<ActionResult> {
     try {
         const supabase = createAdminClient();
@@ -114,6 +223,115 @@ export async function deleteMaintenance(id: string): Promise<ActionResult> {
         }
 
         revalidatePath("/assets/maintenance");
+        return { success: true };
+    } catch (error) {
+        return {
+            success: false,
+            error: error instanceof Error ? error.message : "Unknown error",
+        };
+    }
+}
+
+export async function verifyVendorMaintenance(input: {
+    id: string;
+    decision: "verified" | "rejected";
+    notes?: string;
+}): Promise<ActionResult> {
+    try {
+        const supabase = createAdminClient();
+        const authClient = await createClient();
+        const {
+            data: { user },
+        } = await authClient.auth.getUser();
+
+        if (!user) {
+            return { success: false, error: "Not authenticated" };
+        }
+
+        const { error } = await supabase
+            .from("asset_maintenance")
+            .update({
+                verification_status: input.decision,
+                verified_by: user.id,
+                verified_at: new Date().toISOString(),
+                verification_notes: input.notes?.trim() || null,
+            })
+            .eq("id", input.id);
+
+        if (error) {
+            return { success: false, error: error.message };
+        }
+
+        revalidatePath("/assets/maintenance");
+        return { success: true };
+    } catch (error) {
+        return {
+            success: false,
+            error: error instanceof Error ? error.message : "Unknown error",
+        };
+    }
+}
+
+export async function createVendor(input: {
+    name: string;
+    pic_name?: string;
+    phone?: string;
+    service_pin: string;
+}): Promise<ActionResult> {
+    try {
+        const supabase = createAdminClient();
+        const authClient = await createClient();
+        const {
+            data: { user },
+        } = await authClient.auth.getUser();
+
+        if (!user) {
+            return { success: false, error: "Not authenticated" };
+        }
+
+        const { unitScope } = await getServerUnitScope();
+        const { data, error } = await supabase
+            .from("vendors")
+            .insert({
+                unit_scope: unitScope,
+                name: input.name.trim(),
+                pic_name: input.pic_name?.trim() || null,
+                phone: input.phone?.trim() || null,
+                service_pin: input.service_pin.trim() || "1234",
+                is_active: true,
+            })
+            .select("id")
+            .single();
+
+        if (error) {
+            return { success: false, error: error.message };
+        }
+
+        revalidatePath("/assets/maintenance");
+        revalidatePath("/assets");
+        return { success: true, id: data.id };
+    } catch (error) {
+        return {
+            success: false,
+            error: error instanceof Error ? error.message : "Unknown error",
+        };
+    }
+}
+
+export async function deleteVendor(vendorId: string): Promise<ActionResult> {
+    try {
+        const supabase = createAdminClient();
+        const { error } = await supabase
+            .from("vendors")
+            .update({ is_active: false })
+            .eq("id", vendorId);
+
+        if (error) {
+            return { success: false, error: error.message };
+        }
+
+        revalidatePath("/assets/maintenance");
+        revalidatePath("/assets");
         return { success: true };
     } catch (error) {
         return {
